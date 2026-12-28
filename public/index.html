@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美国 HTS 清关税金助手</title>
-    <link rel="stylesheet" href="./styles.css?v=20261228-glossary-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-live-1" />
   </head>
   <body>
     <div class="app-shell">
@@ -14,14 +14,14 @@
           <h1>美国 HTS 清关税金助手</h1>
         </div>
         <div class="status-strip" aria-live="polite">
-          <span id="releaseBadge" class="badge">连接官方数据</span>
+          <span id="releaseBadge" class="badge">正在读取税表</span>
           <span id="syncTime">--</span>
           <div id="themeSwitcher" class="theme-switcher" role="group" aria-label="主题颜色">
             <button class="theme-swatch is-active" type="button" data-theme="cloud" title="云白主题" aria-label="切换为云白主题"></button>
             <button class="theme-swatch lake" type="button" data-theme="lake" title="湖蓝主题" aria-label="切换为湖蓝主题"></button>
             <button class="theme-swatch mint" type="button" data-theme="mint" title="薄荷主题" aria-label="切换为薄荷主题"></button>
           </div>
-          <button id="refreshData" class="icon-button" type="button" title="刷新官方数据" aria-label="刷新官方数据">
+          <button id="refreshData" class="icon-button" type="button" title="重新加载数据" aria-label="重新加载数据">
             <span aria-hidden="true">↻</span>
           </button>
         </div>
@@ -41,13 +41,14 @@
                 class="secondary-button sync-toggle"
                 type="button"
                 aria-expanded="false"
-                aria-controls="syncSourceList"
+                aria-controls="reviewStatus syncSourceList"
               >
                 展开详情
               </button>
               <button id="syncRefreshAll" class="secondary-button" type="button">全部刷新</button>
             </div>
           </div>
+          <div id="reviewStatus" class="review-status"></div>
           <div id="syncSourceList" class="sync-source-list">
             <div class="sync-empty">正在读取数据源状态...</div>
           </div>
@@ -61,7 +62,10 @@
             </div>
 
             <form id="searchForm" class="search-form">
-              <label for="queryInput">品名 / HTS CODE</label>
+              <div class="query-head">
+                <label for="queryInput">品名 / HTS CODE</label>
+                <button type="button" class="text-action" id="openLibrary">收藏与历史对比</button>
+              </div>
               <div class="search-row">
                 <input id="queryInput" name="query" type="search" value="" autocomplete="off" placeholder="输入品名或 HTS CODE" />
                 <button class="primary-button" type="submit">查询</button>
@@ -92,7 +96,7 @@
                     <th>HTS CODE</th>
                     <th>商品描述</th>
                     <th>基础普通税率</th>
-                    <th>附加税项</th>
+                    <th>附加税初筛</th>
                     <th>特别税率</th>
                     <th>Column 2</th>
                   </tr>
@@ -104,64 +108,53 @@
           </div>
 
           <aside class="side-rail">
-            <section class="tool-panel detail-panel">
-              <div class="panel-heading">
-                <p class="eyebrow">HTS DETAIL</p>
-                <h2 id="selectedCode">未选择</h2>
+            <section id="emptyRail" class="tool-panel empty-rail">
+              <button type="button" id="idleOrigin" class="origin-control" aria-haspopup="dialog">中国 → 美国 ▾</button>
+              <h2>查询商品，核对税费</h2>
+              <p>输入 10 位 HTS 编码可直接定位商品，也可按品名搜索。选择商品后，在这里查看税率与进口限制。</p>
+              <div class="rail-guide"><strong>01　核对商品</strong>查看归类、附加税及待确认的豁免条件。</div>
+              <div class="rail-guide"><strong>02　试算费用</strong>填写完税价格和运输方式，查看分项金额。</div>
+              <p id="idleMpf" class="fee-reference"></p>
+              <button type="button" class="secondary-button" id="manualCalc">单独使用计算器</button>
+            </section>
+            <div id="railTabs" class="rail-tabs hidden">
+              <div class="rail-context"><strong id="railCode"></strong><button type="button" id="originButton" class="origin-control" aria-haspopup="dialog" aria-label="选择原产国，当前中国，进口美国">中国 → 美国 ▾</button></div>
+              <div class="tabs" role="group" aria-label="查看商品或税费">
+                <button type="button" id="detailTab" aria-controls="detailPanel" class="tab active">商品与税率</button>
+                <button type="button" id="calcTab" aria-controls="calcPanel" class="tab">税费试算</button>
               </div>
-              <div id="selectedDescription" class="description-text">从左侧结果选择一行。</div>
-              <div class="customs-info-card product-info-card">
-                <div class="customs-card-title primary">商品信息</div>
-                <div class="hs-code-row">
-                  <span>进口国 HS Code:</span>
-                  <strong id="miniHsCode">--</strong>
-                </div>
-                <div class="country-route" aria-label="中国到美国">
-                  <span class="country-label export">中国</span>
-                  <span class="route-line">----</span>
-                  <span class="route-arrow">›</span>
-                  <span class="route-line">----</span>
-                  <span class="country-label import">美国</span>
-                </div>
-                <p id="miniProductDescription" class="mini-product-description">从左侧结果选择一行。</p>
-              </div>
-              <section id="classificationPath" class="customs-info-card product-description-card hidden" aria-label="商品描述">
-                <div class="customs-card-title description-heading">
-                  <span>商品描述</span>
-                  <small id="classificationDescriptionStatus">等待选择商品</small>
-                </div>
-                <p class="description-intro">根据美国 HTS 上下级分类整理，中文为归类辅助说明。</p>
-                <ol id="classificationPathList" class="product-description-hierarchy"></ol>
-                <details class="official-description-details">
-                  <summary>查看英文官方归类原文</summary>
-                  <ol id="classificationEnglishList"></ol>
-                </details>
-              </section>
-              <div class="customs-info-card tax-info-card">
-                <div class="customs-card-title accent">其他信息</div>
-                <div class="customs-tax-row">
-                  <span>适用税率:</span>
-                  <strong id="effectiveRate">--</strong>
-                </div>
-                <div class="customs-tax-row general-rate-summary-row">
-                  <span>一般税率:</span>
-                  <div class="general-rate-summary-value">
-                    <strong id="miniGeneralRate">--</strong>
-                    <small id="miniGeneralRateNote" class="rate-note mini-rate-note hidden"></small>
-                  </div>
-                </div>
-                <div class="customs-tax-row surcharge-summary-row">
-                  <span>附加税率小计（估算）:</span>
-                  <div class="surcharge-summary-value">
-                    <strong id="surchargeRate" class="surcharge-rate">--</strong>
-                    <small id="surchargeBreakdown">构成：未选择；不含普通关税及 MPF/HMF</small>
-                  </div>
-                </div>
-                <div class="customs-restriction-row">
-                  <span>进口其他限制:</span>
-                  <div id="restrictionList" class="restriction-list">未选择商品</div>
+            </div>
+            <section id="detailPanel" class="tool-panel detail-panel hidden">
+              <div class="product-tools">
+                <span id="translationLabel" class="translation-tag"></span>
+                <div>
+                  <button type="button" class="text-action" id="favoriteProduct" aria-pressed="false">☆ 收藏</button>
+                  <button type="button" class="text-action" id="copyProduct">复制结果</button>
                 </div>
               </div>
+              <h2 class="rail-product" id="railProduct"></h2>
+              <p id="productEnglish" lang="en"></p>
+              <details id="classificationPath" class="path-fold">
+                <summary><span id="pathCrumbs"></span><span>归类详情</span></summary>
+                <ol id="classificationPathList"></ol>
+              </details>
+              <div class="rate-overview" aria-label="税率概览" aria-live="polite">
+                <div><span>普通税率</span><strong id="miniGeneralRate">--</strong><small id="unitRate"></small></div>
+                <div><span>附加税小计</span><strong id="surchargeRate">--</strong></div>
+                <div><span>综合估算税率</span><strong id="combinedRate">--</strong><small id="combinedUnit"></small></div>
+              </div>
+              <small id="miniGeneralRateNote" class="rate-note mini-rate-note hidden"></small>
+              <p id="surchargeBreakdown"></p>
+              <div id="riskSummary" class="risk-summary"></div>
+              <h3 class="detail-section-title">附加税及豁免</h3>
+              <div id="restrictionList" class="restriction-list">未选择商品</div>
+              <h3 class="detail-section-title">进口监管与风险</h3>
+              <div id="adMatches" class="ad-matches"></div>
+              <div id="certificationPanel" class="hidden">
+                <div class="agency-line"><strong>认证与申报</strong><span id="certificationSummary">--</span></div>
+                <div id="certificationList" class="certification-list"></div>
+              </div>
+              <details class="fee-fold" id="otherRates"><summary>其他税率、计量单位与普通税率原文</summary>
               <dl class="detail-grid">
                 <div>
                   <dt>普通税率</dt>
@@ -179,14 +172,11 @@
                   <dt>单位</dt>
                   <dd id="detailUnits">--</dd>
                 </div>
-              </dl>
-              <div id="certificationPanel" class="customs-info-card certification-card hidden">
-                <div class="customs-card-title compliance">
-                  <span>认证/监管提示</span>
-                  <strong id="certificationSummary">--</strong>
-                </div>
-                <div id="certificationList" class="certification-list"></div>
-              </div>
+              </dl></details>
+              <details class="fee-fold" id="sourceFold"><summary>数据来源、更新时间与政策依据</summary>
+                <div id="productSources" class="product-sources"></div>
+                <div id="detailNotes" class="note-list"></div>
+              </details>
               <div class="additional-duty-box hidden">
                 <div class="mini-heading">
                   <strong>附加税项 / Chapter 99</strong>
@@ -194,19 +184,21 @@
                 </div>
                 <div id="additionalDutyList" class="additional-duty-list">未选择商品</div>
               </div>
-              <div id="detailNotes" class="note-list"></div>
             </section>
 
-            <section class="tool-panel calc-panel">
+            <section id="calcPanel" class="tool-panel calc-panel hidden">
               <div class="panel-heading">
-                <p class="eyebrow">DUTY CALCULATOR</p>
-                <h2>进口税金计算</h2>
+                <h2>进口税费估算</h2>
+                <button type="button" class="secondary-button hidden" id="closeManual">退出手动试算</button>
               </div>
 
               <div class="form-grid">
                 <label>
                   申报完税价格 USD
-                  <input id="customsValue" type="number" min="0" step="0.01" value="10000" />
+                  <input id="customsValue" type="number" min="0" step="0.01" placeholder="请输入金额" />
+                </label>
+                <label>运输方式
+                  <select id="transportMode"><option value="ocean">海运</option><option value="air">空运</option></select>
                 </label>
                 <label>
                   普通税率 %
@@ -216,12 +208,15 @@
                   附加从价税 %
                   <input id="additionalRate" type="number" min="0" step="0.0001" value="0" />
                 </label>
-                <label>
+                <label class="fixed-duty">
                   固定税额 USD
                   <input id="specificDuty" type="number" min="0" step="0.01" value="0" />
                 </label>
               </div>
 
+              <label id="pieceField" class="piece-field hidden">商品数量（件）<span id="pieceNote"></span>
+                <input id="pieceCount" type="number" min="1" step="1" placeholder="填写实际件数" />
+              </label>
               <div id="compoundDutyPanel" class="compound-duty-panel hidden">
                 <div class="compound-duty-heading">
                   <strong>钟表复合普通税率 / Watch compound duty</strong>
@@ -248,6 +243,13 @@
                 <p id="compoundDutyNotice" class="compound-duty-notice">按 HTS 普通税率公式分项估算；各部件价值请按发票、成本拆分或报关资料填写。</p>
               </div>
 
+              <p id="estimateNotice" class="estimate-notice" role="status">输入完税价格后显示估算金额。</p>
+              <div class="total-banner"><span>预估合计 · USD</span><strong id="totalDuty" aria-live="polite">—</strong></div>
+              <div id="feeReference" class="fee-reference"></div>
+              <details class="fee-fold">
+                <summary>499 货物处理费与 501 港口维护费</summary>
+                <label>499 计费日期（仅影响 MPF，美东日期）<input type="date" id="mpfDate" /></label>
+                <label class="check-row"><input type="checkbox" id="manualMpf" />手动修改 MPF 标准</label>
               <div class="fee-grid">
                 <label class="check-row">
                   <input id="mpfEnabled" type="checkbox" checked />
@@ -255,15 +257,15 @@
                 </label>
                 <label>
                   税率 %
-                  <input id="mpfRate" type="number" min="0" step="0.0001" value="0.3464" />
+                  <input id="mpfRate" type="number" min="0" step="0.0001" readonly />
                 </label>
                 <label>
                   最低 USD
-                  <input id="mpfMin" type="number" min="0" step="0.01" value="33.58" />
+                  <input id="mpfMin" type="number" min="0" step="0.01" readonly />
                 </label>
                 <label>
                   最高 USD
-                  <input id="mpfMax" type="number" min="0" step="0.01" value="651.50" />
+                  <input id="mpfMax" type="number" min="0" step="0.01" readonly />
                 </label>
                 <label class="check-row">
                   <input id="hmfEnabled" type="checkbox" checked />
@@ -275,12 +277,16 @@
                 </label>
               </div>
 
+              </details>
+              <details class="fee-fold" id="specialFold">
+                <summary>专项税费与服务费 <span id="feeHint"></span></summary>
               <div class="assessment-panel">
                 <div class="assessment-heading">
-                  <strong>专项税费 / Other assessments</strong>
+                  <strong>选填项目</strong>
                   <span>棉费、AD/CVD、消费税、PGA/商品性费用</span>
                 </div>
                 <div class="assessment-grid">
+                  <label>清关服务费 USD<input id="clearanceFee" type="number" min="0" step="0.01" value="0" /></label>
                   <label class="check-row">
                     <input id="cottonFeeEnabled" type="checkbox" />
                     棉费 Cotton
@@ -323,6 +329,7 @@
                 </div>
               </div>
 
+              </details>
               <div class="calc-output">
                 <div>
                   <span>基础关税</span>
@@ -345,13 +352,12 @@
                   <span>清关服务费</span>
                   <strong id="clearanceFeeOutput">$0.00</strong>
                 </div>
-                <div class="total-line">
-                  <span>预估合计</span>
-                  <strong id="totalDuty">$0.00</strong>
-                </div>
+
               </div>
 
-              <div id="taxBreakdown" class="tax-breakdown" aria-live="polite"></div>
+              <details class="fee-fold"><summary>查看完整计算明细</summary>
+                <div id="taxBreakdown" class="tax-breakdown" aria-live="polite"></div>
+              </details>
 
               <p id="calcMessage" class="calc-message">选择 HTS CODE 后自动带入可解析的从价税率。</p>
             </section>
@@ -360,6 +366,26 @@
       </main>
     </div>
 
-    <script src="./app.js?v=20261228-glossary-3" type="module"></script>
+    <dialog id="originDialog" class="product-dialog" aria-labelledby="originTitle">
+      <form method="dialog">
+        <header><h2 id="originTitle">选择原产国</h2><button aria-label="关闭" class="text-action">关闭</button></header>
+        <p>进口国为美国。请选择商品原产国，发货地可能与原产国不同。</p>
+        <label for="originSelect">原产国或地区</label>
+        <select id="originSelect"><option value="CN">中国（CN）</option>
+          <optgroup label="待接入 · 暂不可试算"><option disabled>越南</option><option disabled>印度</option><option disabled>墨西哥</option><option disabled>加拿大</option></optgroup>
+        </select>
+        <p>当前仅支持中国原产商品。其他原产地的附加税和优惠资格尚未核实。</p>
+        <button class="primary-button">确认</button>
+      </form>
+    </dialog>
+    <dialog id="libraryDialog" class="product-dialog" aria-labelledby="libraryTitle">
+      <header><h2 id="libraryTitle">收藏与历史对比</h2><form method="dialog"><button aria-label="关闭" class="text-action">关闭</button></form></header>
+      <p>仅保存在本机。历史估算保留当时的条件选择，重新查询会按当前数据计算。</p>
+      <h3>我的收藏</h3><div id="favoritesList" class="library-list"></div>
+      <div class="query-head"><h3>最近查看</h3><button id="clearViewed" class="text-action" type="button">清除对比记录</button></div>
+      <div id="comparison"></div><div id="viewedList" class="library-list"></div>
+    </dialog>
+    <div role="status" id="actionMessage" class="action-message"></div>
+    <script src="./app.js?v=20261229-live-1" type="module"></script>
   </body>
 </html>

@@ -25,7 +25,20 @@ const htsDescriptionOverrides = new Map([
   ]
 ]);
 
+// Match full English descriptions so amended wording re-enters translation review.
 const englishDescriptionOverrides = new Map([
+  ["handtools of the following kinds and base metal parts thereof: spades, shovels, mattocks, picks, hoes, forks and rakes; axes, bill hooks and similar hewing tools; secateurs and pruners of any kind; scythes, sickles, hay knives, hedge shears, timber wedges and other tools of a kind used in agriculture, horticulture or forestry",
+    "下列手工工具及其贱金属零件：锹、铲、鹤嘴锄、镐、锄、叉及耙，斧、钩镰及类似砍伐工具，各种修枝剪，大镰刀、小镰刀、切草刀、绿篱剪、劈木楔及其他农业、园艺或林业用工具"],
+  ["spades and shovels, and parts thereof", "锹、铲及其零件"],
+  ["mattocks, picks, hoes and rakes, and parts thereof", "鹤嘴锄、镐、锄、耙及其零件"],
+  ["mattocks and picks, and parts thereof", "鹤嘴锄、镐及其零件"],
+  ["axes, bill hooks and similar hewing tools, and parts thereof", "斧、钩镰及类似砍伐工具及其零件"],
+  ["axes and adzes, and parts thereof", "斧、锛及其零件"],
+  ["secateurs and similar one-handed pruners and shears (including poultry shears), and parts thereof", "修枝剪及类似的单手修枝剪和剪刀（包括家禽剪）及其零件"],
+  ["hedge shears, two-handed pruning shears and similar two-handed shears, and parts thereof", "绿篱剪、双手修枝剪及类似双手剪刀及其零件"],
+  ["other handtools of a kind used in agriculture, horticulture or forestry, and parts thereof", "其他农业、园艺或林业用手工工具及其零件"],
+  ["grass shears, and parts thereof", "草剪及其零件"],
+  ["forks, and parts thereof", "叉及其零件"],
   [
     "machines which perform two or more of the functions of printing, copying or facsimile transmission, capable of connecting to an automatic data processing machine or to a network",
     "可连接自动数据处理设备或网络，并能执行打印、复印或传真传输中两项或多项功能的机器。"

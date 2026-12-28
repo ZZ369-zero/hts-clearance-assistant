@@ -24,3 +24,25 @@ export function withAdCvdScopeUpdates(entries) {
   ));
   return [...otherEntries, artistCanvas];
 }
+
+// Add exact ten-digit ITA matches only. Dataset-level matches remain advisory.
+export function addItaCases(input, local, snapshot) {
+  const digits = String(input).replace(/\D/g, "");
+  if (!/^\d{10}$/.test(digits) || !snapshot?.cases?.length) return local;
+  const seen = new Set(local.flatMap(row => row.caseNumbers || []));
+  const additions = [];
+  for (const record of snapshot.cases) {
+    const id = record.case;
+    if (!/^[AC]-570-\d{3}$/.test(id) || seen.has(id) || !record.codes.includes(digits)) continue;
+    seen.add(id);
+    const code = digits.replace(/^(\d{4})(\d{2})(\d{4})$/, "$1.$2.$3");
+    additions.push({
+      htsCode: code, htsDigits: digits, matchedHts: code, matchedHtsDigits: digits,
+      matchType: "exact", matchLength: 10, productZh: "", productEn: record.product,
+      caseNumbers: [id], orderTypes: [id.startsWith("A") ? "AD" : "CVD"],
+      itaCheckedAt: record.checkedAt, retained: Boolean(record.retained),
+      reason: "美国商务部 ITA 案件页列有该税号。须按案令状态、原产地和书面商品范围复核，不自动加税。"
+    });
+  }
+  return [...local, ...additions];
+}

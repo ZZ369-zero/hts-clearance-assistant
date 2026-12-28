@@ -125,7 +125,7 @@ def parse_workbook(payload):
     for row_index in range(1, sheet.nrows):
         raw_code = sheet.cell_value(row_index, 0)
         hts = normalize_hts(raw_code)
-        if len(hts) != 10:
+        if len(hts) not in (8, 10):
             continue
         description = ""
         if sheet.ncols > 1:
@@ -141,6 +141,9 @@ def parse_workbook(payload):
 
 
 def normalize_hts(value):
+    # Chapter 98 includes explicit eight-digit headings, e.g. "9801.00.11".
+    if isinstance(value, str) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", value.strip()):
+        return value.strip().replace(".", "")
     if isinstance(value, float) and value.is_integer():
         return str(int(value)).zfill(10)
     digits = re.sub(r"\D", "", str(value or ""))

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { easternDay, mpfSchedule, formalMpfAmount } from "../public/fee-schedule.js";
+import { matchCertificationRules } from "../public/certification-rule-engine.js";
+import { combinedRate, pieceRule, updateViewed } from "../public/product-view.js";
+import { sourceHealth } from "../public/source-health.js";
 
 // Execute the actual page code and its imports against committed static snapshots.
 // Only browser DOM primitives, fetch, and the clock are replaced; rule building,
@@ -17,7 +21,7 @@ assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
 appSource += `\n;globalThis.page = { state, els, api, loadPolicyRules, loadForcedLaborExemptions,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
-  calculate, staticRuntime, handleUstrProductConditionChange };`;
+  calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
 function element() {
   const classes = new Set();
@@ -140,10 +144,108 @@ function assertSprayerNotExcluded(page, row, label) {
   assert.doesNotMatch(page.els.surchargeBreakdown.textContent, /9903\.88\.03 已由 9903\.88\.69 排除/, label);
 }
 
+const previous = mpfSchedule(easternDay(new Date("2026-10-01T03:59:59Z")));
+const latest = mpfSchedule(easternDay(new Date("2026-10-01T04:00:00Z")));
+assert.equal(previous.min, 33.58);
+assert.equal(previous.max, 651.50);
+assert.equal(latest.fiscalYear, 2027);
+assert.equal(mpfSchedule("2027-09-30"), latest);
+for (const date of ["2027-10-01", "2026-02-30", "2025-09-30", ""]) assert.equal(mpfSchedule(date), null);
+for (const [amount, expected] of [[0, 0], [5000, 34.58], [10000, 34.64], [300000, 670.86]]) {
+  assert.equal(formalMpfAmount(amount, latest), expected);
+}
+const { page: feesPage } = await openPage();
+const feeEls = feesPage.els;
+feeEls.mpfDate.value = "2026-10-01";
+feeEls.mpfEnabled.checked = true;
+feeEls.hmfEnabled.checked = true;
+feeEls.hmfRate.value = "0.125";
+feesPage.updateMpf();
+assert.equal(feeEls.fees.textContent, "$47.14");
+assert.match(feeEls.feeReference.innerHTML, /FY2027.*34\.58.*670\.86/);
+feeEls.customsValue.value = "5000";
+feeEls.hmfEnabled.checked = false;
+feesPage.calculate();
+assert.equal(feeEls.totalDuty.textContent, "$34.58");
+feeEls.mpfDate.value = "2027-10-01";
+feesPage.updateMpf();
+assert.equal(feeEls.totalDuty.textContent, "—");
+feeEls.manualMpf.checked = true;
+feeEls.mpfMin.value = "25";
+feeEls.mpfMax.value = "21";
+feeEls.mpfRate.value = "0.5";
+feesPage.updateMpf();
+assert.equal(feeEls.totalDuty.textContent, "—");
+feeEls.mpfMax.value = "50";
+feesPage.calculate();
+assert.equal(feeEls.totalDuty.textContent, "$25.00");
+feeEls.customsValue.value = "";
+feesPage.calculate();
+assert.equal(feeEls.totalDuty.textContent, "—");
+feesPage.showSearchPrompt();
+assert.equal(feesPage.state.selected, null);
+const health = (id, detail, nextSyncAt) => sourceHealth({id, state:{status:"ok", detail, nextSyncAt}}, Date.parse("2026-12-28"));
+assert.equal(health("section232", { retainedPreviousRows: true }).status, "warning");
+assert.equal(health("adcvdLocal", { updatedAt:"2026-07-06T00:00:00Z" }).version, "2026-07-06");
+assert.equal(health("htsStatus", {}, "2026-12-27").status, "warning");
+assert.equal(health("htsStatus", {}, "2026-12-29").status, "ok");
+assert.equal(health("section122", {}).status, "warning");
+await feesPage.loadSyncStatus();
+assert.match(feeEls.syncSourceList.innerHTML, /未全量同步官方案件/);
+assert.doesNotMatch(feeEls.syncSourceList.innerHTML, /data-sync-source=/);
+console.log("Fee and source tests passed: class 499, fiscal year, minimum, maximum, empty inputs, overrides, retained and overdue data.");
+
+assert.match(feeEls.reviewStatus.innerHTML, /官方来源核对与变更提醒/);
+assert.match(feeEls.reviewStatus.innerHTML, /CustomsInfo/);
+assert.match(feeEls.reviewStatus.innerHTML, /白宫 Annex II/);
+const { page: itaPage } = await openPage();
+await selectHts(itaPage, "4412100500");
+assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=A-570-211/);
+assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=C-570-212/);
+assert.equal(itaPage.els.adCvdRate.value, "0");
+const broad = await itaPage.api("/api/adcvd?hts=44121005");
+assert.ok(!broad.value.some(row => row.itaCheckedAt), "don't widen ten-digit ITA matches");
+console.log("Official review, AD/CVD matching and manual-only rate tests passed.");
+
+const { page: toolsPage } = await openPage();
+await selectHts(toolsPage, "8201600000");
+const tools = toolsPage.els;
+assert.match(tools.railProduct.textContent, /^绿篱剪、双手修枝剪/);
+assert.doesNotMatch(tools.railProduct.textContent, /Handtools/);
+assert.match(tools.productEnglish.textContent, /^Hedge shears/);
+assert.doesNotMatch(tools.classificationPathList.innerHTML, /Hedge shears, two-handed/);
+assert.equal(tools.classificationPath.open, false);
+assert.match(tools.pathCrumbs.textContent, /82.*8201.*8201\.60/);
+assert.equal(tools.miniGeneralRate.textContent, "2.8%");
+assert.equal(tools.unitRate.textContent, "+ 1¢/件");
+assert.equal(tools.combinedUnit.textContent, "+ 1¢/件");
+assert.equal(tools.combinedRate.textContent, combinedRate("1¢ each + 2.8%", tools.surchargeRate.textContent));
+assert.equal(tools.totalDuty.textContent, "—");
+tools.pieceCount.value = "100";
+toolsPage.calculate();
+assert.equal(tools.baseDuty.textContent, "$281.00");
+tools.pieceCount.value = "1.5";
+toolsPage.calculate();
+assert.equal(tools.totalDuty.textContent, "—");
+assert.equal(pieceRule("1¢ each + 2.8% on the case"), null);
+assert.equal(combinedRate("5¢/kg", "25%"), "待核算");
+assert.equal(combinedRate("", "25%"), "待核算");
+assert.equal(combinedRate("Free", "0%"), "0%");
+assert.equal(updateViewed([{code:"1",time:1}],{code:"1",time:2}).length,1);
+const fdaFlags = JSON.parse(readFileSync(new URL("../public/data/fda-flags.json", import.meta.url), "utf8"));
+assert(!Object.keys(fdaFlags.codes).some(code => code.startsWith("00")));
+const advisory = matchCertificationRules({htsno:"9801.00.11.00"}, {fdaFlags}).find(r=>r.id==="fda-flag-fd3");
+assert.equal(advisory.status,"review");
+assert.deepEqual(advisory.matchedPrefixes, ["98010011"]);
+assert.deepEqual(advisory.matchedExactCodes, []);
+assert.equal(sourceHealth({state:{status:"ok",detail:{count:0}}}).status, "error");
+assert.equal(sourceHealth({audit:{through:"2026-07-24"},state:{status:"ok"}}, Date.parse("2026-07-25")).status, "expired");
+assert.match(feeEls.syncSourceList.innerHTML,/查看待核编码/);
+console.log("Product overview, per-piece duty, FDA scope and source warnings passed.");
 const { page: canvasPage } = await openPage();
 for (const code of ["3921190090", "3921190010"]) {
   await selectHts(canvasPage, code);
-  const html = canvasPage.els.restrictionList.innerHTML;
+  const html = canvasPage.els.adMatches.innerHTML;
   assert.equal(html.match(/<b>A-570-899<\/b>/g)?.length, 1);
   assert.match(html, /艺术画布/);
   assert.match(html, /范围待核/);

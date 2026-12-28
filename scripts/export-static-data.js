@@ -1,3 +1,5 @@
+import { inspectSources } from "./source-integrity.js";
+import { policyKeys, updateReview } from "./official-review.js";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,19 +31,19 @@ const execFileAsync = promisify(execFile);
 const syncSourceConfig = {
   hts: {
     ids: ["htsStatus", "chapter99", "chinaTariffs301"],
-    minutes: 60
+    minutes: 30
   },
   policyRules: {
     ids: ["policyRules"],
-    minutes: 60
+    minutes: 30
   },
   forcedLabor301: {
     ids: ["forcedLabor301"],
-    minutes: 60
+    minutes: 30
   },
   forcedLaborExemptions: {
     ids: ["forcedLaborExemptions"],
-    minutes: 60
+    minutes: 30
   },
   section122: {
     ids: ["section122"],
@@ -49,7 +51,7 @@ const syncSourceConfig = {
   },
   section232: {
     ids: ["section232"],
-    minutes: 360
+    minutes: 60
   },
   cotton: {
     ids: ["cotton"],
@@ -57,15 +59,15 @@ const syncSourceConfig = {
   },
   adcvd: {
     ids: ["adcvdOfficial", "adcvdLocal"],
-    minutes: 1440
+    minutes: 360
   },
   epaFlags: {
     ids: ["epaFlags"],
-    minutes: 1440
+    minutes: 720
   },
   fdaFlags: {
     ids: ["fdaFlags"],
-    minutes: 1440
+    minutes: 720
   },
   translations: {
     ids: ["translations"],
@@ -192,6 +194,12 @@ async function main() {
       sources: []
     });
     const selected = expandScope(scope);
+    const previousCounts = { ...manifest.counts };
+    const previousPolicies = await policyKeys(selected).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      console.warn("No complete prior policy snapshot available for comparison.");
+      return {};
+    });
     console.log(`Static export scope: ${selected.join(", ")}`);
 
     if (selected.includes("hts")) {
@@ -228,10 +236,16 @@ async function main() {
       await exportTranslations(manifest);
     }
 
+    if (selected.some(name => name !== "translations")) await updateReview(selected, previousPolicies);
     manifest.generatedAt = now;
     manifest.staticMode = true;
     manifest.scope = selected;
     manifest.sources = mergeSources(manifest.sources || [], selected, manifest.counts || {});
+    manifest.integrity = inspectSources(manifest);
+    for (const key of ["htsRows","chapter99Rows","chinaTariffs301Rows","section232Rows","adcvdRows","epaFlagCodes","fdaFlagCodes","cottonRows"]) {
+      if (previousCounts[key] && manifest.counts[key] < previousCounts[key] * 0.8)
+        throw Error("Unexpected drop over 20% in " + key + ". Verify the source before publishing.");
+    }
     await writeJson(path.join(dataDir, "manifest.json"), manifest);
   } finally {
     if (server) {
@@ -629,7 +643,7 @@ async function exportSection232(manifest) {
   const data = await fetchJson("/api/static/section-232-index?refresh=1").catch((error) => {
     if (old) {
       console.warn(`Section 232 export failed, keeping previous snapshot: ${error.message}`);
-      return old;
+      return { ...old, retainedPreviousRows: true };
     }
     throw error;
   });
@@ -649,7 +663,9 @@ async function exportSection232(manifest) {
     count: (data.entries?.length || 0) + vehiclePartsRows,
     url: data.sourceUrl || data.source?.url,
     effectiveNote: `${data.effectiveNote || "CBP Metals HTS List"}；车辆零部件清单 ${vehiclePartsRows} 条；木制品232补充 ${section232WoodProductEntries.length} 条。`,
-    fetchedAt: vehicleParts.generatedAt || data.fetchedAt || now
+    retainedPreviousRows: Boolean(vehicleParts.retainedPreviousRows || data.retainedPreviousRows),
+    vehiclePartsFetchedAt: vehicleParts.generatedAt,
+    fetchedAt: data.fetchedAt
   });
 }
 
@@ -680,7 +696,6 @@ async function exportPolicyRules(manifest) {
       console.warn(`Policy rule monitor failed, keeping previous snapshot: ${error.message}`);
       return {
         ...old,
-        generatedAt: now,
         status: "warning",
         retainedPreviousRules: true,
         alerts: [
@@ -702,6 +717,7 @@ async function exportPolicyRules(manifest) {
     status: data.status === "ok" ? "ok" : "warning",
     message: data.alerts?.length ? `发现 ${data.alerts.length} 条政策监控提示` : "Policy monitor updated",
     count: data.rules?.length || 0,
+    retainedPreviousRules: Boolean(data.retainedPreviousRules),
     alertCount: data.alerts?.length || 0,
     candidateCount: data.candidates?.length || 0,
     sourceCount: data.sources?.length || 0,
@@ -720,6 +736,7 @@ async function exportForcedLabor301(manifest) {
     count: data.chapter99Rows?.length || 0,
     sourceUrl: data.sourceUrl,
     effectiveFrom: data.effectiveFrom,
+    retainedPreviousRules: Boolean(policyRules.retainedPreviousRules),
     country: data.country,
     fetchedAt: data.generatedAt
   });
@@ -779,6 +796,7 @@ async function exportForcedLaborExemptions(manifest) {
     expiredRule: "9903.05.85 截止 2026-07-28",
     particularArticles: stats.particularArticles || 0,
     conditionalHtsCodes: stats.conditionalHtsCodes || 0,
+    retainedPreviousRows: Boolean(data.retainedPreviousRows),
     pdfUrl: data.pdfUrl,
     fetchedAt: data.generatedAt || now
   });
@@ -794,6 +812,7 @@ async function exportSection122(manifest) {
   const count = data.count || data.codes?.length || 0;
   manifest.counts = { ...(manifest.counts || {}), section122Rows: count };
   setSourceState(manifest, "section122", {
+    status: "warning", message: "历史清单，参见官方来源核对记录",
     count,
     fetchedAt: data.generatedAt || now,
     sourceUrl: data.sourceUrl || sourceLabels.section122[3]
@@ -806,7 +825,7 @@ async function exportCotton(manifest) {
   const data = await fetchJson("/api/static/cotton-index?refresh=1").catch((error) => {
     if (old) {
       console.warn(`Cotton export failed, keeping previous snapshot: ${error.message}`);
-      return old;
+      return { ...old, retainedPreviousRows: true };
     }
     throw error;
   });
@@ -823,7 +842,7 @@ async function exportCotton(manifest) {
   }
   await writeJson(path.join(dataDir, "cotton.json"), data);
   manifest.counts = { ...(manifest.counts || {}), cottonRows: data.rows?.length || 0 };
-  setSourceState(manifest, "cotton", { count: data.rows?.length || 0, fetchedAt: data.fetchedAt || now });
+  setSourceState(manifest, "cotton", { sourceUrl: data.source?.url, retainedPreviousRows: Boolean(data.retainedPreviousRows), count: data.rows?.length || 0, fetchedAt: data.fetchedAt || now });
 }
 
 async function exportAdCvd(manifest) {
@@ -832,7 +851,7 @@ async function exportAdCvd(manifest) {
   let data = await fetchJson("/api/static/adcvd-index?refresh=1").catch((error) => {
     if (old) {
       console.warn(`AD/CVD export failed, keeping previous snapshot: ${error.message}`);
-      return old;
+      return { ...old, retainedPreviousEntries: true, official: { error: "站点检查未完成" } };
     }
     throw error;
   });
@@ -851,11 +870,14 @@ async function exportAdCvd(manifest) {
   await writeJson(path.join(dataDir, "adcvd.json"), data);
   manifest.counts = { ...(manifest.counts || {}), adcvdRows: data.entries?.length || 0 };
   setSourceState(manifest, "adcvdOfficial", {
-    count: data.official ? 1 : 0,
+    status: data.official?.error || !data.official ? "error" : "ok",
+    message: data.official?.error || !data.official ? "ACCESS 站点连接失败" : "ACCESS 站点可访问",
+    count: data.official && !data.official.error ? 1 : 0,
     title: data.official?.title,
-    fetchedAt: data.official?.fetchedAt || now
+    fetchedAt: data.official?.fetchedAt || ""
   });
   setSourceState(manifest, "adcvdLocal", {
+    retainedPreviousEntries: Boolean(data.retainedPreviousEntries),
     count: data.entries?.length || 0,
     updatedAt: data.updatedAt,
     fetchedAt: data.fetchedAt || now
@@ -889,7 +911,6 @@ async function exportFdaFlags(manifest) {
     console.warn(`FDA FD flag export failed, keeping previous snapshot: ${error.message}`);
     data = {
       ...old,
-      generatedAt: now,
       retainedPreviousRows: true,
       warning: error.message
     };
@@ -911,6 +932,7 @@ async function exportFdaFlags(manifest) {
     datasetDates: Object.fromEntries(
       Object.entries(data.flags || {}).map(([flag, item]) => [flag, item.datasetDate || ""])
     ),
+    retainedPreviousRows: Boolean(data.retainedPreviousRows),
     providerName: data.source?.providerName,
     fetchedAt: data.generatedAt || now
   });
@@ -943,7 +965,6 @@ async function exportEpaFlags(manifest) {
     console.warn(`EPA EP3/EP5 flag export failed, keeping previous snapshot: ${error.message}`);
     data = {
       ...old,
-      generatedAt: now,
       retainedPreviousRows: true,
       warning: error.message
     };
@@ -968,6 +989,7 @@ async function exportEpaFlags(manifest) {
     datasetDates: Object.fromEntries(
       Object.entries(data.flags || {}).map(([flag, item]) => [flag, item.datasetDate || ""])
     ),
+    retainedPreviousRows: Boolean(data.retainedPreviousRows),
     providerName: data.source?.providerName,
     fetchedAt: data.generatedAt || now
   });
@@ -1121,11 +1143,12 @@ function mergeSources(existing, selected, counts) {
           id,
           status: preserveNonOkStatus ? existingState.status : "ok",
           message: preserveNonOkStatus ? existingState.message || "Static snapshot needs review" : "Static snapshot updated",
-          lastSyncAt: now,
+          lastCheckedAt: now,
+          lastSyncAt: existingState.lastSyncAt || existingDetail.fetchedAt || "",
           nextSyncAt: new Date(Date.now() + config.minutes * 60 * 1000).toISOString(),
           detail: {
             ...existingDetail,
-            count: countForSource(id, counts)
+            count: existingDetail.count ?? countForSource(id, counts)
           }
         }
       });
@@ -1150,11 +1173,13 @@ function setSourceState(manifest, id, detail) {
     };
     manifest.sources.push(source);
   }
+  const retained = detail.retainedPreviousRows || detail.retainedPreviousEntries || detail.retainedPreviousRules;
   source.state = {
     ...(source.state || {}),
-    status: detail.status || "ok",
-    message: detail.message || "Static snapshot updated",
-    lastSyncAt: detail.fetchedAt || now,
+    status: detail.status || (retained ? "warning" : "ok"),
+    message: detail.message || (retained ? "本次沿用上次可用数据" : "Static snapshot updated"),
+    lastSyncAt: detail.status === "error" || retained
+      ? source.state?.lastSyncAt || "" : detail.fetchedAt || now,
     detail: {
       ...((source.state || {}).detail || {}),
       ...omitStateFields(detail)

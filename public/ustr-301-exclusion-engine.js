@@ -1,6 +1,6 @@
 const EXCLUSION_CODE = "9903.88.69";
 const VALID_FROM = "2024-06-15";
-const VALID_TO = "2027-01-09";
+export const VALID_TO = "2027-01-09";
 // Only these officially verified scopes can affect estimates. Product-specific
 // entries additionally require an explicit confirmation; an HTS match is not enough.
 const VERIFIED_PRODUCT_EXCLUSIONS = new Map([

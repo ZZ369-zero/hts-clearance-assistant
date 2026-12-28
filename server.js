@@ -1,4 +1,4 @@
-import { withAdCvdScopeUpdates } from "./public/adcvd-scope.js";
+import { addItaCases, withAdCvdScopeUpdates } from "./public/adcvd-scope.js";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -1325,6 +1325,7 @@ async function runSyncTask(source, force = false) {
       detail = {
         count: data.entries?.length || 0,
         updatedAt: data.updatedAt,
+        retainedPreviousEntries: Boolean(data.retainedPreviousEntries),
         csvPath: ADCVD_CSV_PATH,
         officialUrl: ADCVD_OFFICIAL_URL
       };
@@ -1750,10 +1751,13 @@ async function handleApi(req, res, url) {
       loadAdCvdData(force),
       loadAdCvdOfficialStatus(force).catch((error) => ({ error: error.message, officialUrl: ADCVD_OFFICIAL_URL }))
     ]);
-    const matches = findAdCvdMatches(hts, data);
+    const ita = await readFile(path.join(publicDir, "data", "ita-cases.json"), "utf8")
+      .then(JSON.parse).catch(() => null);
+    const matches = addItaCases(hts, findAdCvdMatches(hts, data), ita);
     sendJson(res, 200, {
       hts,
       count: matches.length,
+      itaUnavailable: !ita?.cases?.length,
       source: {
         name: "中国输美 AD/CVD HTS CODE 整理",
         csvPath: ADCVD_CSV_PATH,
@@ -2262,7 +2266,7 @@ function findAdCvdMatches(hts, data) {
 
   return matches
     .sort((a, b) => b.matchLength - a.matchLength || a.productZh.localeCompare(b.productZh, "zh-CN"))
-    .slice(0, 10);
+    .slice(0, normalized.length === 10 ? undefined : 10);
 }
 
 function findAdCvdHtsAliasRule(htsDigits) {

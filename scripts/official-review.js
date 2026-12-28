@@ -1,0 +1,161 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
+import { VALID_TO } from "../public/ustr-301-exclusion-engine.js";
+
+const dir = new URL("../public/data/", import.meta.url);
+const read = async file => JSON.parse(await readFile(new URL(file + ".json", dir), "utf8"));
+const write = (file, value) => writeFile(new URL(file + ".json", dir), JSON.stringify(value) + "\n");
+const hash = value => createHash("sha256").update(value).digest("hex");
+const references = {
+  epaFlags: [
+    ["https://www.epa.gov/importing-vehicles-and-engines", /vehicle/i],
+    ["https://www.epa.gov/compliance/importing-and-exporting-pesticides-and-devices", /pesticide/i]
+  ],
+  fdaFlags: [["https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags", /FD1.*FD4/i]]
+};
+
+async function python(name) {
+  const { stdout } = await promisify(execFile)(process.env.PYTHON || "python", ["scripts/" + name], {
+    cwd: new URL("../", import.meta.url), timeout: 240000, maxBuffer: 12000000,
+    env: { ...process.env, PYTHONIOENCODING: "utf8" }
+  });
+  return JSON.parse(stdout);
+}
+
+async function guidance([url, expected]) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw Error(String(response.status));
+  const body = (await response.text()).match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || "";
+  const text = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  if (text.length < 300 || !expected.test(text)) throw Error("unexpected reference page");
+  return { url, digest: hash(text) };
+}
+
+export function diffKeys(before, after) {
+  const old = new Set(before), next = new Set(after);
+  return { added: [...next].filter(k => !old.has(k)), removed: [...old].filter(k => !next.has(k)) };
+}
+
+export async function policyKeys(selected) {
+  const result = {};
+  if (selected.includes("hts")) {
+    const rows = (await read("chapter99")).value;
+    result["Chapter 99 税率"] = rows.filter(r => r.htsno).map(r => r.htsno + " " + r.general);
+    result["301 / 232 条款原文"] = rows.filter(r => /^9903\./.test(r.htsno))
+      .map(r => r.htsno + " " + (r.descriptionEn || r.description || "").replace(/\s+/g, " ").trim());
+    result["301 映射"] = (await read("china-tariffs-301")).entries.map(r => r.hts + "/" + r.chapter99);
+  }
+  if (selected.includes("section232")) {
+    result["232 映射"] = (await read("section232")).entries.map(r => r.hts + "/" + r.chapter99);
+    const vehicles = (await read("section232-vehicle-parts")).lists;
+    result["232 车辆"] = vehicles.flatMap(list => list.codes.map(r => list.id + "/" + r.hts));
+    result["232 车辆征免条件"] = vehicles.map(list =>
+      [list.id, list.chapter99, list.zeroDutyChapter99, list.rate, list.effectiveFrom].join("/"));
+  }
+  if (selected.includes("forcedLaborExemptions")) {
+    const rules = Object.entries((await read("forced-labor-exemptions")).rules);
+    result["301 排除条件"] = rules.flatMap(([key, rule]) => [
+      [key, rule.matchType, rule.effectiveFrom, rule.effectiveTo, rule.conditionZh].join("/"),
+      ...(rule.chapters || []).map(ch => key + "/章/" + ch),
+      ...(rule.chapter99Codes || []).map(code => key + "/关联税项/" + code),
+      ...(rule.items || []).map(item => key + "/商品/" + item.descriptionEn)
+    ]);
+    result["301 排除"] = rules
+      .flatMap(([key, rule]) => (rule.codes || []).map(code => key + "/" + code));
+  }
+  return result;
+}
+
+export async function updateReview(selected, before = {}, useExisting = false) {
+  const review = await read("source-review").catch(e => { if (e.code !== "ENOENT") throw e; return { checks: {}, changes: [] }; });
+  const now = new Date().toISOString();
+  async function check(key, task) {
+    const prior = review.checks[key] || {};
+    try {
+      const data = await task(prior);
+      review.checks[key] = { checkedAt: now, ...data };
+    } catch (err) {
+      console.warn("Official check failed", key, err.message.slice(0, 250));
+      review.checks[key] = { ...prior, failedAt: now };
+    }
+  }
+  if (selected.includes("adcvd")) await check("adcvd", async () => {
+    const data = useExisting ? await read("ita-cases") : await python("collect-ita-cases.py");
+    if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !r.codes?.length)) throw Error("invalid ITA cases");
+    if (!useExisting) await write("ita-cases", data);
+    const base = new Set((await read("adcvd")).entries.flatMap(row => row.caseNumbers));
+    const newCases = data.cases.filter(row => !base.has(row.case)).length;
+    const searchable = new Set((await read("hts-search-index")).value.map(row => row.htsno.replace(/\D/g, "")));
+    const pairs = data.cases.flatMap(row => row.codes);
+    const matched = pairs.filter(code => searchable.has(code)).length;
+    const retained = data.cases.filter(row => row.retained).length;
+    return { checkedAt: data.checkedAt, url: "https://access.trade.gov/adcvd", partial: true, count: data.cases.length,
+      text: "ITA 逐案核对 " + data.cases.length + " 个案号，含基础库外 " + newCases +
+        " 个。候选 " + data.candidateCount + " 个，最近轮查 " + data.attempted + " 个，未能核实十位税号 " +
+        Object.keys(data.failed).length + " 个，沿用旧记录 " + retained + " 个。共 " + pairs.length + " 条案号与税号关联，其中 " + matched + " 条可在本次 HTS 索引精确匹配。仅作范围复核。" +
+        (data.discoveryError ? " 联邦公报发现新案失败。" : "") };
+  });
+  if (selected.includes("section122")) await check("section122", async () => {
+    const history = (await read("policy-rules")).rules.find(r => r.code === "9903.03.01");
+    const archived = Date.parse(history?.effectiveTo) <= Date.now();
+    const annex = archived ? await read("annex-ii-official") : await python("parse-annex-ii.py");
+    const rows = Object.keys(annex.rows);
+    const diff = diffKeys((await read("section122-exclusions")).codes, rows);
+    const conditional = rows.filter(code => annex.rows[code].condition).length;
+    await write("annex-ii-official", { ...annex, comparison: diff });
+    if (archived) {
+      const params = new URLSearchParams({
+        "conditions[term]": '"section 122" "surcharge"',
+        "conditions[publication_date][gte]": history.effectiveTo.slice(0,10),
+        order: "newest", per_page: 100
+      });
+      const response = await fetch("https://www.federalregister.gov/api/v1/documents.json?" + params,
+        { signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw Error("Notice check returned " + response.status);
+      const documents = await response.json();
+      if (!Array.isArray(documents.results)) throw Error("Invalid notice response");
+      const notices = documents.results.filter(doc => /import surcharge|section 122 of the trade act|9903\.03\.01/i.test(
+        [doc.title, doc.abstract].join(" "))).map(doc => ({title: doc.title, date: doc.publication_date, url: doc.html_url}));
+      return { url: "https://www.federalregister.gov/documents/search?" + params, partial: true, count: rows.length, notices,
+        text: "白宫 Annex II 已归档，保留 " + rows.length + " 行。联邦公报标题和摘要筛查到 " +
+          notices.length + " 条后续候选，不自动启用临时税。" };
+    }
+    return { url: annex.url, partial: true, count: rows.length,
+      text: "白宫 Annex II 原表 " + rows.length + " 行，含 " + conditional +
+        " 行条件限制。按原始位数对比，本地独有 " + diff.removed.length + " 项，官方独有 " + diff.added.length +
+        " 项。仅供历史复核，不据此启用临时税。" };
+  });
+  for (const [key, pages] of Object.entries(references)) {
+    if (!selected.includes(key)) continue;
+    await check(key, async prior => {
+      const sources = await Promise.all(pages.map(guidance));
+      const changed = sources.some(item => prior.sources?.some(a => a.url === item.url && a.digest !== item.digest));
+      const changedAt = changed ? now : prior.changedAt;
+      return { sources, changedAt, url: sources[0].url, partial: true,
+        text: "已检查 " + sources.length + " 个官方说明页。HTS 标记仍来自 CustomsInfo，未由官方逐码核实。" +
+          (changedAt ? " 说明页于 " + changedAt.slice(0,10) + " 检测到更新，请复核。" : "") };
+    });
+  }
+  const after = await policyKeys(selected);
+  for (const [key, values] of Object.entries(before)) {
+    const diff = diffKeys(values, after[key]);
+    if (diff.added.length || diff.removed.length) {
+      review.changes.unshift({ key, at: now, added: diff.added.length, removed: diff.removed.length,
+        examples: [...diff.added.slice(0, 3).map(x => "+ " + x), ...diff.removed.slice(0, 3).map(x => "− " + x)].map(x => x.slice(0, 165)) });
+    }
+  }
+  review.changes = review.changes.slice(0, 20);
+  review.verified301Through = VALID_TO;
+  const row = (await read("chapter99")).value.find(r => r.htsno === "9903.88.69");
+  const date = (row?.descriptionEn || row?.description || "").match(/through ([A-Za-z]+ \d{1,2}, \d{4})/i)?.[1];
+  review.chapter99Through = date && Number.isFinite(Date.parse(date + " UTC"))
+    ? new Date(date + " UTC").toISOString().slice(0, 10) : null;
+  await write("source-review", review);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await updateReview(["section122", "adcvd", "epaFlags", "fdaFlags"], {}, process.argv.includes("--use-existing"));
+}

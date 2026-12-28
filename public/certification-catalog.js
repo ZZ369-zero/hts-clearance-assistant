@@ -779,12 +779,12 @@ export const certificationCatalog = [
     rule: {
       mode: "any",
       prefixes: ["3601", "3602", "3603", "3604", "9301", "9302", "9303", "9304", "9305", "9306", "9307"],
-      keywords: ["firearm", "gun", "rifle", "pistol", "ammunition", "munition", "weapon", "knife", "sword", "枪", "步枪", "手枪", "弹药", "武器", "刀", "剑"]
+      keywords: ["firearm", "firearms", "rifle", "rifles", "pistol", "pistols", "shotgun", "shotguns", "ammunition", "munition", "weapon", "枪支", "步枪", "手枪", "霰弹枪", "弹药", "武器"]
     },
     summary: "枪支、弹药、爆炸物、部分武器及零件通常属于强监管商品，可能需要 ATF 进口许可或其他管制文件。",
     explanation: "适用要求取决于商品类型、用途、口径、是否军品、防卫物项和进口商资质。该类商品应在承运和入关前核对 ATF、CBP、DDTC/BIS 及州法限制。",
     sourceName: "ATF Imports Branch",
-    sourceUrl: "https://www.atf.gov/firearms/firearms-guides-importation-verification-firearms-ammunition-and-implements-war"
+    sourceUrl: "https://www.atf.gov/firearms/tools-and-services-firearms-industry/current-licensees/import-firearms-ammunition-and-defense-articles"
   },
   {
     id: "ftc-textile-labeling",

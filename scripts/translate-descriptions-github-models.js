@@ -100,7 +100,7 @@ for (const item of descriptions.values()) {
   const exact = getExactDescriptionZh(item);
   const deterministic = exact || getDeterministicDescriptionZh(item);
   if (deterministic && isUsableChineseDescription(deterministic)) {
-    if (!isUsableChineseDescription(values[item.description])) {
+    if (!isUsableChineseDescription(values[item.description], item.description)) {
       deterministicNew += 1;
     }
     values[item.description] = deterministic;
@@ -260,6 +260,8 @@ if (translationSource) {
         ? `${accepted} 条通过，${rejected} 条质量校验未通过并转入下次重译`
         : `${accepted} 条自动校准完成`,
     lastSyncAt: now,
+    lastCheckedAt: now,
+    nextSyncAt: new Date(Date.parse(now) + (translationSource.intervalMinutes || 360) * 60000).toISOString(),
     detail: {
       ...updatedCache.coverage,
       count: Object.keys(sortedValues).length,

@@ -60,3 +60,13 @@ function assert(condition, message) {
     throw new Error(`Certification sentinel failed: ${message}`);
   }
 }
+
+for (const [htsno, description, descriptionZh] of [
+  ["8201.60.00.00","Hedge shears, two-handed pruning shears","绿篱剪、双手修枝剪及类似双手剪刀及其零件"],
+  ["8213.00.90.00","Scissors","剪刀"],
+  ["8201.90.30.00","Grass shears","草剪"],
+  ["8424.20.90.00","Spray gun","喷枪"],
+  ["8211.92.20.00","Kitchen knife","厨房刀具"]
+]) assertMissing(match({htsno,description,descriptionZh}),"atf-firearms-ammunition",htsno + " 普通工具不应因泛词触发 ATF 许可");
+assertHas(match({htsno:"9303.20.00",description:"Other"}),"atf-firearms-ammunition","保留明确编码提示");
+assertHas(match({description:"Firearms"}),"atf-firearms-ammunition","保留明确品名提示");

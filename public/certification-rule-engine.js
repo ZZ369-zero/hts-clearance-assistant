@@ -1,4 +1,4 @@
-import { certificationCatalog } from "./certification-catalog.js?v=20260803-fcc-passive-1";
+import { certificationCatalog } from "./certification-catalog.js?v=20261229-2";
 
 const statusMeta = {
   high: {
@@ -113,7 +113,9 @@ function matchFdaFlagRules(htsDigits, snapshot) {
     return [];
   }
 
-  const records = snapshot.codes[htsDigits] || [];
+  const prefix = htsDigits.slice(0, 8);
+  const broad = htsDigits.length === 10 && !snapshot.codes[htsDigits] && snapshot.codes[prefix];
+  const records = broad || snapshot.codes[htsDigits] || [];
   return records.map((record) => {
     const flag = String(record.flag || "").toUpperCase();
     const meta = snapshot.flags?.[flag] || {};
@@ -125,11 +127,11 @@ function matchFdaFlagRules(htsDigits, snapshot) {
       id: `fda-flag-${flag.toLowerCase()}`,
       sequence: 4.9,
       agency: "FDA / CBP",
-      nameZh: meta.nameZh || `${flag} FDA 入境数据提示`,
+      nameZh: broad ? `${flag} 上级税号提示，需核对商品` : meta.nameZh || `${flag} FDA 入境数据提示`,
       nameEn: meta.nameEn || `${flag} FDA Entry Data Flag`,
       category: "pga",
-      status: meta.status || "review",
-      suppresses: [
+      status: broad ? "review" : meta.status || "review",
+      suppresses: broad ? [] : [
         "fda-food-cosmetic-medical",
         "fda-prior-notice-fd4",
         "fda-biologics-fd1-fd2",
@@ -141,7 +143,7 @@ function matchFdaFlagRules(htsDigits, snapshot) {
         "fda-veterinary-vme-fd1-fd2"
       ],
       summary: [
-        meta.meaningZh || `${flag} FDA 入境申报标志。`,
+        broad ? "清单仅列八位税号，不能据此确认十位商品的申报义务。" : meta.meaningZh || `${flag} FDA 入境申报标志。`,
         listDescription ? `清单描述：${listDescription}` : ""
       ].filter(Boolean).join(" "),
       explanation: [
@@ -152,11 +154,11 @@ function matchFdaFlagRules(htsDigits, snapshot) {
       sourceName: "FDA Harmonized Tariff Schedule and FD Flags",
       sourceUrl: snapshot.source?.officialUrl || "https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags",
       matchedBy: [
-        `${flag} HTS 精确代码 ${formatHtsForDisplay(htsDigits)}`,
+        broad ? `${flag} 八位代码 ${formatHtsForDisplay(prefix)}` : `${flag} HTS 精确代码 ${formatHtsForDisplay(htsDigits)}`,
         datasetDate ? `清单日期 ${datasetDate}` : ""
       ].filter(Boolean).join("；"),
-      matchedExactCodes: [htsDigits],
-      matchedPrefixes: [],
+      matchedExactCodes: broad ? [] : [htsDigits],
+      matchedPrefixes: broad ? [prefix] : [],
       matchedKeywords: []
     };
   });
