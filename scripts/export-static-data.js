@@ -1082,14 +1082,8 @@ async function exportTranslations(manifest) {
   setSourceState(manifest, "translations", {
     status: progressDetail.failedThisRun ? "warning" : "ok",
     message: progressDetail.failedThisRun ? "上次翻译仍有未通过或延期的词条" : "中文词库已更新",
-    totalDescriptions: descriptions.size,
-    count: Object.keys(data.values).length,
-    coveredRows,
-    totalRows: rows.length,
-    pendingDescriptions: data.coverage.pendingDescriptions,
-    calibratedDescriptions,
-    pendingCalibration: data.coverage.pendingCalibration,
-    ...progressDetail,
+    ...data.coverage,
+    count: data.coverage.cachedDescriptions,
     fetchedAt: now
   });
 }
