@@ -30,7 +30,7 @@ const cache = JSON.parse(await readFile(new URL("../public/data/translations.jso
 for (const [description, translation] of Object.entries(cache.values || {})) {
   assert.ok(description, "Translation cache contains an empty English description.");
   assert.ok(
-    isUsableChineseDescription(translation),
+    isUsableChineseDescription(translation, description),
     `Translation cache contains an unverified value: ${description} -> ${translation}`
   );
   assert.ok(

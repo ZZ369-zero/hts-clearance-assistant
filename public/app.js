@@ -22,7 +22,7 @@ import {
   expandHtsPrefixRows,
   getPreferredDescriptionZh,
   isUsableChineseDescription
-} from "./description-helper.js?v=20260804-chapter91-terms-1";
+} from "./description-helper.js?v=20261228-scientific-names";
 import {
   matchForcedLaborExemptions
 } from "./forced-labor-exemption-engine.js?v=20260810-forced-labor-display-1";
@@ -746,7 +746,7 @@ async function loadDescriptionTranslations(force = false) {
     const data = await loadStaticData("translations.json", force);
     state.descriptionTranslations = new Map(
       Object.entries(data.values || {})
-        .filter(([, translation]) => isUsableChineseDescription(translation))
+        .filter(([description, translation]) => isUsableChineseDescription(translation, description))
     );
     state.descriptionTranslationCoverage = data.coverage || null;
     state.descriptionMethods = data.methods || {};

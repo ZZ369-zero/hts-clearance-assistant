@@ -74,7 +74,7 @@ for (const row of rows) {
 const values = Object.fromEntries(
   Object.entries(cache.values || {})
     .filter(([description, translation]) =>
-      descriptions.has(description) && isUsableChineseDescription(translation)
+      descriptions.has(description) && isUsableChineseDescription(translation, description)
     )
 );
 const methods = Object.fromEntries(
@@ -376,7 +376,7 @@ async function translateBatch(items, cycle) {
     `This is quality cycle ${cycle} of ${qualityCycles}. Return a fresh careful translation for every item.`,
     "Preserve every number, decimal, currency amount, percentage, HTS reference, material, use, exclusion, comparison boundary and trailing colon.",
     "Required terminology: electric motor=电动机; generator=发电机; generating set=发电机组; AC=交流; DC=直流; output=输出功率; W=瓦; kW=千瓦; parts=零件; accessories=附件; other=其他; whether or not=不论是否; excluding=不包括; provided for in=归入; not elsewhere specified or included=未列名或未包括.",
-    "Do not explain, infer, omit, merge, summarize or add legal meaning. Do not leave English prose in zh.",
+    "Do not explain, infer, omit, merge, summarize or add legal meaning. Do not leave English prose in zh. Preserve parenthesized Latin scientific names verbatim after the Chinese common name.",
     "Translate measurement units to Chinese, e.g. mm=毫米, kg=千克, kVA=千伏安. Keep digits as written. Use 小于 for less than, 不低于 for not less than, 不超过 for not exceeding.",
     "Use compact valid JSON. Escape any newline inside a JSON string as \\n.",
     "Return JSON only as {\"translations\":[{\"id\":\"0\",\"zh\":\"...\"}]} with exactly one result for every input id.",
@@ -435,9 +435,10 @@ async function reviewBatch(candidates, cycle) {
     "Review each Chinese candidate against the English HTS classification fragment and parent context.",
     "Approve only if the final Chinese is exact, complete, legally faithful and fluent Simplified Chinese.",
     "If the candidate omits or adds meaning, mistranslates material/use/range/negation, leaves English prose, or loses numbers, return approved=false and provide a corrected zh.",
-    "Keep every number, decimal, currency amount, percentage, HTS reference, material, use, exclusion, comparison boundary and trailing colon.",
+    "Keep every number, decimal, currency amount, percentage, HTS reference, material, use, exclusion, comparison boundary and trailing colon. Latin scientific names in parentheses must be preserved.",
+    "For approved entries, omit zh entirely to keep the response short. Never split a JSON token across lines.",
     "Use compact valid JSON. Escape any newline inside a JSON string as \\n.",
-    "Return JSON only as {\"reviews\":[{\"id\":\"0\",\"approved\":true,\"zh\":\"...\",\"issues\":[]}]} with exactly one result for every input id.",
+    "Return JSON only as {\"reviews\":[{\"id\":\"0\",\"approved\":true},{\"id\":\"1\",\"approved\":false,\"zh\":\"corrected translation\"}]} with exactly one result for every input id.",
     `This is quality cycle ${cycle} of ${qualityCycles}.`,
     `INPUT_JSON=${JSON.stringify({ items: numbered })}`
   ].join("\n"), reviewModel, (value) => {
@@ -450,7 +451,7 @@ async function reviewBatch(candidates, cycle) {
   for (const entry of parsed.reviews || []) {
     const id = normalizeModelId(entry?.id);
     const index = Number(id);
-    const zh = String(entry?.zh || entry?.correctedZh || entry?.translation || entry?.chinese || "").trim();
+    const zh = entry?.approved === true ? candidates[index]?.zh : String(entry?.zh || "").trim();
     if (Number.isInteger(index) && expected.has(id) && candidates[index] && zh) {
       const issues = Array.isArray(entry.issues) ? entry.issues : [];
       result.set(candidates[index].item.description, {
@@ -488,7 +489,7 @@ async function requestStructuredModel(prompt, modelName, validate, label = "stru
         throw lastError;
       }
     }
-    await delay(attempt * 4000);
+    if (attempt < requestRetries) await delay(attempt * 4000);
   }
   throw lastError;
 }
@@ -643,7 +644,10 @@ function parseJsonPayload(value) {
   try {
     return JSON.parse(value);
   } catch (error) {
-    const repaired = escapeControlCharactersInsideJsonStrings(value);
+    const repaired = escapeControlCharactersInsideJsonStrings(value)
+      // CLI output can wrap a JSON boolean at the terminal width. Skip all strings.
+      .replace(/"(?:[^"\\]|\\.)*"|:\s*(?:t\s*r\s*u\s*e|f\s*a\s*l\s*s\s*e)(?=\s*[,}])/g,
+        token => token.startsWith(":") ? token.replace(/\s/g, "") : token);
     if (repaired !== value) {
       return JSON.parse(repaired);
     }
@@ -708,7 +712,7 @@ function normalizeTariffTranslation(english, translation) {
 
 function automaticCheckFailures(english, translation) {
   const failures = [];
-  if (!isUsableChineseDescription(translation)) {
+  if (!isUsableChineseDescription(translation, english)) {
     failures.push("unusable-chinese");
   }
   const sourceNumbers = extractNumericTokens(english);
@@ -722,7 +726,7 @@ function automaticCheckFailures(english, translation) {
     ["not-over", /\bnot over\b/i, /(?:不超过|不多于)/],
     ["less-than", /(?<!not )\bless than\b(?! or equal)/i, /(?<!不)(?:少于|低于|不足|小于)/],
     ["not-less-than", /\bnot less than\b/i, /(?:不少于|不低于|不小于|至少|以上)/],
-    ["at-least", /\b(?:at least|or more)\b/i, /(?:至少|以上|不少于)/],
+    ["at-least", /\b(?:at least|or more)\b/i, /(?:至少|以上|不少于|不低于|不小于)/],
     ["whether-or-not", /\bwhether or not\b/i, /(?:不论是否|无论是否|不管是否)/],
     ["without", /\bwithout\b/i, /(?:不含|无|没有)/],
     ["parts", /(?<!in )\bparts?\b/i, /(?:零件|部件|配件)/],

@@ -18,7 +18,7 @@ const candidates = readdirSync(chaptersDirectory)
     const rows = (chapter.value || []).map((row) => ({
       ...row,
       descriptionZh: getPreferredDescriptionZh(row)
-        || (isUsableChineseDescription(cache[row.description]) ? cache[row.description] : "")
+        || (isUsableChineseDescription(cache[row.description], row.description) ? cache[row.description] : "")
     }));
     return buildClassificationCandidates(rows);
   });

@@ -228,7 +228,19 @@ export function getDeterministicDescriptionZh(row = {}) {
   return `化学品/专用化合物：${normalized}`;
 }
 
-export function isUsableChineseDescription(value) {
+// Allow only a parenthesized scientific name also present in this HTS fragment.
+// Ordinary English parentheticals (e.g. "China clay") must still be translated.
+const genera = new Set((
+  "Abies Acer Aesculus Albizia Alnus Anguilla Aningeria Anisoptera Anoplopoma Araucaria Aristichthys Aucoumea Auricularia Betula " +
+  "Cajanus Calophyllum Capsicum Caranx Carassius Carthamus Carya Castanea Cedrela Ceiba Chamaecyparis Channa Chenopodium Cichorium Colocasia Cololabis Corylus Coryphaena Ctenopharyngodon Cucurbita Cyprinus " +
+  "Decapterus Dicentrarchus Digitaria Dioscorea Dipterocarpus Dipteryx Dissostichus Dromaius Durio Dyera Engraulis Entandrophragma Eucalyptus Euphausia Euthynnus Fagus Fraxinus " +
+  "Haliotis Hippoglossus Homarus Hoplostethus Hucho Hymenaea Hypophthalmichthys Juglans Kalopanax Katsuwonus Khaya Lactuca Larix Lates Lentinus Lippia Liriodendron Lithodes Lophius " +
+  "Mallotus Mangifera Melanogrammus Mentha Merluccius Momordica Myroxylon Nephrops Ochroma Octopus Oncorhynchus Ophiodon Oreochromis Palaquium Pampus Panulirus Paralithodes Paulownia " +
+  "Phaseolus Picea Pinus Pisum Platanus Pleurogrammus Pleuronectes Pollachius Populus Prunus Psetta Pseudotsuga Pterocarpus Pyrus Quercus Rachycentron Rastrelliger Reinhardtius Rhopilema Robinia " +
+  "Salmo Sarda Sardinella Schizolobium Scomberomorus Sechium Sequoia Shorea Siliqua Silurus Solea Sprattus Squalus Strombus Swietenia Tectona Terminalia Theragra Thuja Thunnus Tilia Tinca Trachurus Tremella Trifolium Triplochiton Tsuga Tuber Ulmus Urophycis Vaccinium Vigna Virola Xanthosoma Xiphias"
+).split(" "));
+
+export function isUsableChineseDescription(value, english = "") {
   const text = String(value || "").trim();
   if (
     !/[\u3400-\u9fff]/.test(text)
@@ -243,7 +255,9 @@ export function isUsableChineseDescription(value) {
     return chineseCount >= 3;
   }
 
-  const englishWords = text.match(/[A-Za-z][A-Za-z-]{1,}/g) || [];
+  const prose = text.replace(/[（(]\s*(([A-Z][a-z]+) (?:spp\.?|[a-z]+))\s*[)）]/g,
+    (match, name, genus) => genera.has(genus) && english.includes(name) ? "" : match);
+  const englishWords = prose.match(/[A-Za-z][A-Za-z-]{1,}/g) || [];
   const unexplainedWords = englishWords.filter((word) => !allowedEnglishTokens.has(word.toLowerCase()));
   return unexplainedWords.length === 0 && chineseCount >= 1;
 }
@@ -255,7 +269,7 @@ export function getPreferredDescriptionZh(row = {}) {
   }
 
   const candidate = String(row.descriptionZh || "").trim();
-  if (isUsableChineseDescription(candidate)) {
+  if (isUsableChineseDescription(candidate, row.description || row.descriptionEn || "")) {
     return candidate;
   }
 

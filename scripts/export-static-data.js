@@ -1001,7 +1001,7 @@ async function exportTranslations(manifest) {
   const methods = {};
 
   for (const [description, translation] of Object.entries(old.values || {})) {
-    if (description && isUsableChineseDescription(translation)) {
+    if (description && isUsableChineseDescription(translation, description)) {
       values[description] = String(translation).trim();
       methods[description] = old.methods?.[description] || "local-glossary";
     }
@@ -1019,7 +1019,7 @@ async function exportTranslations(manifest) {
     const draft = !values[description] || methods[description] === "local-glossary"
       ? lookupGlossary(description) : "";
     const translation = exact || draft || values[description] || deterministic || getPreferredDescriptionZh(row) || "";
-    if (isUsableChineseDescription(translation)) {
+    if (isUsableChineseDescription(translation, description)) {
       values[description] = translation;
       methods[description] = exact
         ? "curated"
