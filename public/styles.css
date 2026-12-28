@@ -703,10 +703,7 @@ tbody tr.selected td:first-child {
 }
 
 .description-cell .en-line {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
 }
 
 .search-match-meta {
@@ -1040,6 +1037,7 @@ tbody tr.selected td:first-child {
 
 .description-en {
   display: block;
+  overflow-wrap: anywhere;
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
@@ -1180,15 +1178,12 @@ tbody tr.selected td:first-child {
 }
 
 .mini-product-description {
-  display: -webkit-box;
   min-height: 42px;
   margin: 8px 14px 12px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: #526372;
   font-size: 14px;
   line-height: 1.5;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .tax-info-card {

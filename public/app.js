@@ -110,6 +110,7 @@ const state = {
   section122ExclusionPrefixes: [...section122FallbackExclusionPrefixes],
   section122ExclusionsSource: "内置 Annex II 兜底清单",
   descriptionTranslations: new Map(),
+  descriptionMethods: {},
   descriptionTranslationCoverage: null,
   vehicleDutySelections: new Map(),
   ustrProductConfirmations: new Map(),
@@ -748,9 +749,11 @@ async function loadDescriptionTranslations(force = false) {
         .filter(([, translation]) => isUsableChineseDescription(translation))
     );
     state.descriptionTranslationCoverage = data.coverage || null;
+    state.descriptionMethods = data.methods || {};
   } catch (error) {
     state.descriptionTranslations = new Map();
     state.descriptionTranslationCoverage = null;
+    state.descriptionMethods = {};
     console.warn(`Description translation cache unavailable: ${error.message}`);
   }
 }
@@ -888,35 +891,18 @@ function renderTranslationSyncSummary(detail) {
   if (detail.pendingDescriptions == null && detail.pendingCalibration == null) {
     return "";
   }
-  const accepted = numberOrZero(detail.acceptedThisRun);
-  const newTranslations = detail.newTranslationsThisRun != null
-    ? numberOrZero(detail.newTranslationsThisRun)
-    : accepted;
-  const failed = detail.failedThisRun != null
-    ? numberOrZero(detail.failedThisRun)
-    : numberOrZero(detail.rejectedThisRun) + numberOrZero(detail.deferredThisRun);
-  const remaining = [
-    detail.pendingDescriptions != null ? `待翻译：${numberOrZero(detail.pendingDescriptions)}` : "",
-    detail.pendingCalibration != null ? `待校准：${numberOrZero(detail.pendingCalibration)}` : ""
-  ].filter(Boolean).join("，");
-  const estimate = renderTranslationEstimate(detail);
+  const total = numberOrZero(detail.totalDescriptions);
+  const missing = numberOrZero(detail.pendingDescriptions);
+  const drafts = Math.max(0, numberOrZero(detail.pendingCalibration) - missing);
+  const batch = detail.lastTranslationAt
+    ? `最近一批（${formatTime(detail.lastTranslationAt)}）新增 ${numberOrZero(detail.newTranslationsThisRun)}，校准 ${numberOrZero(detail.newCalibrationsThisRun)}，未通过 ${numberOrZero(detail.rejectedThisRun)}，延期 ${numberOrZero(detail.deferredThisRun)}`
+    : "";
   return [
-    `本次新增：${newTranslations}`,
-    `失败：${failed}`,
-    remaining ? `剩余：${remaining}` : "",
-    estimate
+    total ? `中文已覆盖 ${total - missing}/${total} 个词条` : "",
+    detail.totalRows ? `覆盖 ${detail.coveredRows}/${detail.totalRows} 行` : "",
+    `缺中文 ${missing}，已有中文待复核 ${drafts}`,
+    batch
   ].filter(Boolean).join(" / ");
-}
-
-function renderTranslationEstimate(detail) {
-  if (detail.estimatedCompletionRuns === 0 || detail.pendingCalibration === 0) {
-    return "预计完成：已完成";
-  }
-  if (detail.estimatedCompletionAt) {
-    const days = detail.estimatedCompletionDays != null ? `约 ${detail.estimatedCompletionDays} 天` : "";
-    return `预计完成：${[days, formatTime(detail.estimatedCompletionAt)].filter(Boolean).join("，")}`;
-  }
-  return "预计完成：待累计更多成功样本";
 }
 
 function numberOrZero(value) {
@@ -1111,7 +1097,7 @@ function renderRows(rows) {
           <td class="code-cell">${hasCode ? escapeHtml(row.htsno) : ""}</td>
           <td class="description-cell indent-${Math.min(row.indent || 0, 5)}">
             <span class="zh-line">${escapeHtml(displayZhDescription(row))}</span>
-            <span class="en-line">${escapeHtml(row.description || "--")}</span>
+            <span class="en-line" lang="en">${escapeHtml(englishDescription(row) || "--")}</span>
             ${renderSearchMatchMeta(row.searchMatch)}
           </td>
           <td class="rate-cell">${renderGeneralRateCell(row)}</td>
@@ -1885,23 +1871,17 @@ function renderClassificationPath(row) {
 
   const hierarchy = row ? [...(row.classificationPath || []), row] : [];
   const missingCount = hierarchy.filter((item) => !getPreferredDescriptionZh(item)).length;
-  const translatedCount = hierarchy.length - missingCount;
   els.classificationPath.classList.toggle("hidden", !row);
   if (els.classificationDescriptionStatus) {
-    els.classificationDescriptionStatus.textContent = missingCount
-      ? `已显示 ${translatedCount} 项校核中文，${missingCount} 项保留官方英文`
-      : `已整理 ${hierarchy.length} 级归类说明`;
+    els.classificationDescriptionStatus.textContent = `中文覆盖 ${hierarchy.length - missingCount}/${hierarchy.length} 级`;
     els.classificationDescriptionStatus.classList.remove("is-loading");
   }
   els.classificationPathList.innerHTML = hierarchy
     .map((item, index) => {
-      const zh = getPreferredDescriptionZh(item);
-      const english = String(item.descriptionEn || item.description || "").trim();
       return `
         <li class="${index === hierarchy.length - 1 ? "is-leaf" : ""}">
           <span class="description-level-code">${escapeHtml(item.htsno || `第 ${index + 1} 级`)}</span>
-          <strong>${escapeHtml(zh || "暂无校核中文译文（请参阅英文官方原文）")}</strong>
-          ${english ? `<small class="description-en">官方英文：${escapeHtml(english)}</small>` : ""}
+          ${renderDescriptionLines(item)}
         </li>
       `;
     })
@@ -1910,7 +1890,7 @@ function renderClassificationPath(row) {
     .map((item) => `
       <li>
         <span>${escapeHtml(item.htsno || "上级分类")}</span>
-        <small>${escapeHtml(item.description || "--")}</small>
+        <small lang="en">${escapeHtml(englishDescription(item) || "--")}</small>
       </li>
     `)
     .join("");
@@ -3895,7 +3875,7 @@ async function loadStaticData(file, force = false) {
   }
   const response = await fetch(new URL(`data/${file}`, document.baseURI), {
     headers: { accept: "application/json" },
-    cache: force ? "reload" : "default"
+    cache: force ? "reload" : file === "translations.json" ? "no-cache" : "default"
   });
   if (!response.ok) {
     throw new Error(`Static data missing: ${file}`);
@@ -3946,14 +3926,23 @@ function rowKey(row) {
   return `${row.htsno}|${row.description}|${row.general}`;
 }
 
+function englishDescription(row) {
+  return String(row.descriptionEn || "").trim() || String(row.description || "").trim();
+}
+
 function displayZhDescription(row) {
-  return getPreferredDescriptionZh(row) || "暂无校核中文译文";
+  const zh = getPreferredDescriptionZh(row);
+  if (!zh) return "暂无校核中文译文（请参阅英文官方原文）";
+  const method = state.descriptionMethods[String(row.description || "").trim()];
+  if (method === "local-glossary") return `${zh}（待复核）`;
+  if (method === "deterministic:chemical-structured") return `${zh}（结构化参考）`;
+  return zh;
 }
 
 function renderDescriptionLines(row) {
-  const zh = getPreferredDescriptionZh(row);
-  const english = String(row.descriptionEn || row.description || "").trim();
-  return `<span class="zh-line">${escapeHtml(zh || "暂无校核中文译文（请参阅英文官方原文）")}</span>${english ? `<span class="description-en">官方英文：${escapeHtml(english)}</span>` : ""}`;
+  const english = englishDescription(row);
+  return `<strong class="zh-line">${escapeHtml(displayZhDescription(row))}</strong>
+    ${english ? `<span class="description-en">官方英文：<span lang="en">${escapeHtml(english)}</span></span>` : ""}`;
 }
 
 function hydrateDescriptionTranslations(rows = []) {
@@ -3962,8 +3951,7 @@ function hydrateDescriptionTranslations(rows = []) {
 
 function hydrateDescriptionRow(row = {}) {
   const cached = state.descriptionTranslations.get(String(row.description || "").trim()) || "";
-  const descriptionZh = getPreferredDescriptionZh(row)
-    || (isUsableChineseDescription(cached) ? cached : "");
+  const descriptionZh = getPreferredDescriptionZh(cached ? { ...row, descriptionZh: cached } : row);
   return {
     ...row,
     descriptionZh,

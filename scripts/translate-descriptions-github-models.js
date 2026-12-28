@@ -42,22 +42,27 @@ if (selfTest) {
   process.exit(0);
 }
 
-const manifest = await readJson(manifestPath, { chapters: [], sources: [], counts: {} });
-const cache = await readJson(translationsPath, { values: {}, coverage: {} });
+const manifest = await readJson(manifestPath);
+const cache = await readJson(translationsPath);
+if (!cache.values || !manifest.chapters?.length) throw new Error("Missing translations or HTS manifest.");
 const rows = [];
 
 for (const [chapter] of manifest.chapters || []) {
-  const data = await readJson(path.join(chaptersDir, `${chapter}.json`), { value: [] });
-  rows.push(...buildClassificationCandidates(data.value || []).map(({ row }) => row));
+  const data = await readJson(path.join(chaptersDir, `${chapter}.json`));
+  rows.push(...buildClassificationCandidates(data.value).map(({ row }) => row));
 }
+if (rows.length !== manifest.counts.htsRows) throw new Error("Incomplete HTS snapshot.");
 
 const descriptions = new Map();
 for (const row of rows) {
   const description = String(row.description || "").trim();
-  if (!description || descriptions.has(description)) {
+  if (!description) continue;
+  if (descriptions.has(description)) {
+    descriptions.get(description).rowCount += 1;
     continue;
   }
   descriptions.set(description, {
+    rowCount: 1,
     description,
     htsno: String(row.htsno || ""),
     descriptionEn: String(row.descriptionEn || row.description || ""),
@@ -104,15 +109,21 @@ for (const item of descriptions.values()) {
   }
 }
 
-const pending = [...descriptions.values()]
+const queue = [...descriptions.values()]
   .filter(({ description }) => !isCalibratedMethod(methods[description]))
   .sort((left, right) =>
-    Number(Boolean(values[left.description])) - Number(Boolean(values[right.description]))
+    Number(attempts[left.description] || 0) - Number(attempts[right.description] || 0)
+      || right.rowCount - left.rowCount
       || scoreDescriptionDifficulty(left.description) - scoreDescriptionDifficulty(right.description)
-      || Number(attempts[left.description] || 0) - Number(attempts[right.description] || 0)
       || left.description.localeCompare(right.description)
-  )
-  .slice(0, batchLimit);
+  );
+const missing = queue.filter(item => !values[item.description]);
+const drafts = queue.filter(item => values[item.description]);
+const draftCount = Math.min(drafts.length, Math.max(Math.floor(batchLimit / 5), batchLimit - missing.length));
+const pending = [
+  ...missing.slice(0, batchLimit - draftCount),
+  ...drafts.slice(0, draftCount)
+];
 const calibratedBefore = Object.values(methods).filter(isCalibratedMethod).length;
 
 console.log(JSON.stringify({
@@ -130,10 +141,10 @@ console.log(JSON.stringify({
   dryRun
 }));
 
-if (dryRun || !pending.length) {
+if (dryRun) {
   process.exit(0);
 }
-if (!token) {
+if (pending.length && !token) {
   throw new Error("COPILOT_GITHUB_TOKEN or GITHUB_TOKEN is required for Copilot CLI translation.");
 }
 
@@ -204,7 +215,7 @@ const calibratedDescriptions = Object.values(sortedMethods).filter(isCalibratedM
 const updatedCache = {
   ...cache,
   generatedAt: now,
-  reviewMethod: "GitHub Copilot strong-model translation + independent review when structured + HTS terminology, legal-boundary and numeric consistency checks",
+  reviewMethod: "See per-entry methods. Local glossary entries are pending review.",
   coverage: buildCoverageSnapshot({
     totalRows: rows.length,
     coveredRows,
@@ -236,8 +247,6 @@ manifest.counts = {
 const translationSource = (manifest.sources || []).find((source) => source.id === "translations");
 if (translationSource) {
   translationSource.name = "商品中文描述缓存";
-  translationSource.sourceName = "GitHub Copilot 双强模型自动校准";
-  translationSource.description = "强模型翻译、结构化复核可用时独立复核，并通过数字、范围、术语与法律限定词质量校验的商品描述静态缓存。";
   translationSource.state = {
     ...(translationSource.state || {}),
     status: rejected || deferred ? "warning" : "ok",
@@ -248,27 +257,8 @@ if (translationSource) {
         : `${accepted} 条自动校准完成`,
     lastSyncAt: now,
     detail: {
+      ...updatedCache.coverage,
       count: Object.keys(sortedValues).length,
-      totalDescriptions: descriptions.size,
-      pendingDescriptions: updatedCache.coverage.pendingDescriptions,
-      cachedBeforeRun,
-      calibratedBeforeRun,
-      calibratedDescriptions,
-      pendingCalibration: updatedCache.coverage.pendingCalibration,
-      acceptedThisRun: accepted,
-      rejectedThisRun: rejected,
-      deferredThisRun: deferred,
-      failedThisRun: updatedCache.coverage.failedThisRun,
-      newTranslationsThisRun: updatedCache.coverage.newTranslationsThisRun,
-      newCalibrationsThisRun: updatedCache.coverage.newCalibrationsThisRun,
-      selectedForThisRun: pending.length,
-      translatedThisRun: translated,
-      reviewedThisRun: reviewed,
-      qualityRetriesThisRun: qualityRetries,
-      translationRunsPerDay,
-      estimatedCompletionRuns: updatedCache.coverage.estimatedCompletionRuns,
-      estimatedCompletionDays: updatedCache.coverage.estimatedCompletionDays,
-      estimatedCompletionAt: updatedCache.coverage.estimatedCompletionAt,
       provider,
       translationModel,
       reviewModel,
@@ -324,13 +314,14 @@ async function translateAndReviewBatch(items) {
       if (isProviderUnavailableError(error)) {
         throw error;
       }
-      console.warn(`Review batch JSON fallback on cycle ${cycle}: ${error.message}`);
-      reviews = automaticReviewBatch(candidates);
+      console.warn(`No valid independent review on cycle ${cycle}: ${error.message}`);
+      reviews = new Map();
     }
     reviewed += reviews.size;
     console.log(`Quality cycle ${cycle}/${qualityCycles}: reviewed ${reviews.size} translations.`);
 
     const retry = [];
+    const reasons = new Map();
     for (const candidate of candidates) {
       const review = reviews.get(candidate.item.description);
       const reviewedTranslation = normalizeTariffTranslation(
@@ -342,6 +333,8 @@ async function translateAndReviewBatch(items) {
       if (review?.approved === true && !failures.length) {
         accepted.set(candidate.item.description, reviewedTranslation);
       } else {
+        const reason = !review ? "missing-review" : !review.approved ? "review-rejected" : failures[0].split(":")[0];
+        reasons.set(reason, (reasons.get(reason) || 0) + 1);
         retry.push(candidate.item);
       }
     }
@@ -350,6 +343,9 @@ async function translateAndReviewBatch(items) {
       !accepted.has(item.description) && !retry.some((candidate) => candidate.description === item.description)
     );
     retry.push(...missingReview);
+    if (retry.length) {
+      console.log("Retry reasons:", { ...Object.fromEntries(reasons), missingTranslation: missingReview.length });
+    }
     qualityRetries += retry.length;
     remaining = retry;
 
@@ -381,6 +377,7 @@ async function translateBatch(items, cycle) {
     "Preserve every number, decimal, currency amount, percentage, HTS reference, material, use, exclusion, comparison boundary and trailing colon.",
     "Required terminology: electric motor=电动机; generator=发电机; generating set=发电机组; AC=交流; DC=直流; output=输出功率; W=瓦; kW=千瓦; parts=零件; accessories=附件; other=其他; whether or not=不论是否; excluding=不包括; provided for in=归入; not elsewhere specified or included=未列名或未包括.",
     "Do not explain, infer, omit, merge, summarize or add legal meaning. Do not leave English prose in zh.",
+    "Translate measurement units to Chinese, e.g. mm=毫米, kg=千克, kVA=千伏安. Keep digits as written. Use 小于 for less than, 不低于 for not less than, 不超过 for not exceeding.",
     "Use compact valid JSON. Escape any newline inside a JSON string as \\n.",
     "Return JSON only as {\"translations\":[{\"id\":\"0\",\"zh\":\"...\"}]} with exactly one result for every input id.",
     `INPUT_JSON=${JSON.stringify({ items: numbered })}`
@@ -457,9 +454,7 @@ async function reviewBatch(candidates, cycle) {
     if (Number.isInteger(index) && expected.has(id) && candidates[index] && zh) {
       const issues = Array.isArray(entry.issues) ? entry.issues : [];
       result.set(candidates[index].item.description, {
-        approved: typeof entry.approved === "boolean"
-          ? entry.approved
-          : passesAutomaticChecks(candidates[index].item.description, zh),
+        approved: entry.approved === true,
         zh,
         issues
       });
@@ -473,43 +468,6 @@ async function reviewBatch(candidates, cycle) {
   return result;
 }
 
-function automaticReviewBatch(candidates) {
-  const result = new Map();
-  for (const candidate of candidates) {
-    result.set(candidate.item.description, {
-      approved: passesAutomaticChecks(candidate.item.description, candidate.zh),
-      zh: candidate.zh,
-      issues: ["review-json-fallback"]
-    });
-  }
-  return result;
-}
-
-async function reviewBatchIndividually(candidates, cycle) {
-  const result = new Map();
-  for (const candidate of candidates) {
-    try {
-      const single = await reviewBatch([candidate], cycle);
-      const review = single.get(candidate.item.description);
-      if (review) {
-        result.set(candidate.item.description, review);
-        continue;
-      }
-    } catch (error) {
-      if (isProviderUnavailableError(error)) {
-        throw error;
-      }
-      console.warn(`Single review fell back to automatic checks for ${candidate.item.htsno || "unknown HTS"}: ${error.message}`);
-    }
-
-    result.set(candidate.item.description, {
-      approved: passesAutomaticChecks(candidate.item.description, candidate.zh),
-      zh: candidate.zh,
-      issues: ["review-json-fallback"]
-    });
-  }
-  return result;
-}
 
 async function requestStructuredModel(prompt, modelName, validate, label = "structured request") {
   let lastError;
@@ -762,11 +720,12 @@ function automaticCheckFailures(english, translation) {
     ["exclusion", /\b(?:except|excluding|other than)\b/i, /(?:除|不包括|以外)/],
     ["not-exceeding", /\bnot exceeding\b/i, /(?:不超过|不高于)/],
     ["not-over", /\bnot over\b/i, /(?:不超过|不多于)/],
-    ["less-than", /\bless than\b/i, /(?:少于|低于|不足)/],
+    ["less-than", /(?<!not )\bless than\b(?! or equal)/i, /(?<!不)(?:少于|低于|不足|小于)/],
+    ["not-less-than", /\bnot less than\b/i, /(?:不少于|不低于|不小于|至少|以上)/],
     ["at-least", /\b(?:at least|or more)\b/i, /(?:至少|以上|不少于)/],
     ["whether-or-not", /\bwhether or not\b/i, /(?:不论是否|无论是否|不管是否)/],
     ["without", /\bwithout\b/i, /(?:不含|无|没有)/],
-    ["parts", /\bparts?\b/i, /(?:零件|部件|配件)/],
+    ["parts", /(?<!in )\bparts?\b/i, /(?:零件|部件|配件)/],
     ["accessories", /\baccessories\b/i, /(?:附件|配件)/]
   ];
   for (const [name, sourcePattern, targetPattern] of legalBoundaries) {
@@ -812,6 +771,7 @@ function buildCoverageSnapshot(stats) {
   );
 
   return {
+    lastTranslationAt: now,
     totalRows: Number(stats.totalRows || 0),
     coveredRows: Number(stats.coveredRows || 0),
     totalDescriptions,
@@ -926,12 +886,8 @@ function runSelfTest() {
   console.log("Translation pipeline self-test passed.");
 }
 
-async function readJson(file, fallback) {
-  try {
-    return JSON.parse(await readFile(file, "utf8"));
-  } catch {
-    return fallback;
-  }
+async function readJson(file) {
+  return JSON.parse(await readFile(file, "utf8"));
 }
 
 async function writeJson(file, value) {

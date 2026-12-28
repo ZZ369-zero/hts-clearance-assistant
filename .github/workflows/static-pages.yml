@@ -198,30 +198,8 @@ jobs:
             if [[ "$deferred" =~ ^[0-9]+$ ]]; then
               run_deferred_total=$((run_deferred_total + deferred))
             fi
-            if [ "$accepted" = "0" ]; then
-              echo "No accepted translations in this checkpoint; publishing translation status only."
-              git restore -- public/data/translations.json
-              git add public/data/manifest.json
-              if git diff --cached --quiet; then
-                echo "No translation status changes to commit."
-              else
-                git commit -m "chore: update Chinese description translation status [skip ci]"
-                pushed=0
-                for push_attempt in 1 2 3; do
-                  if git push; then
-                    pushed=1
-                    break
-                  fi
-                  echo "Translation status push failed on attempt $push_attempt; rebasing onto latest ${GITHUB_REF_NAME} and retrying."
-                  git pull --rebase origin "${GITHUB_REF_NAME}"
-                done
-                if [ "$pushed" != "1" ]; then
-                  echo "Unable to push translation status after retries."
-                  exit 1
-                fi
-              fi
-              break
-            fi
+            # Save retry counts even when every candidate needed more work.
+            npm run check:descriptions
 
             git add public/data/manifest.json public/data/translations.json
             if git diff --cached --quiet; then
@@ -244,6 +222,10 @@ jobs:
               exit 1
             fi
 
+            if [ "$deferred" != "0" ] || [ "$accepted" = "0" ]; then
+              echo "Checkpoint saved. Resume from the updated queue on the next run."
+              break
+            fi
             if [ "$pending" = "0" ]; then
               echo "Chinese description calibration is complete."
               break
@@ -253,7 +235,7 @@ jobs:
 
           final_stats="$(node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('public/data/manifest.json','utf8')); const s=(m.sources||[]).find(x=>x.id==='translations')?.state?.detail||{}; console.log([s.acceptedThisRun||0,s.pendingCalibration||0].join(','));")"
           IFS=',' read -r final_accepted final_pending <<< "$final_stats"
-          if [ "${AUTO_CONTINUE_TRANSLATIONS:-true}" = "true" ] && [ "$final_pending" != "0" ] && [ "$run_accepted_total" != "0" ]; then
+          if [ "$AUTO_CONTINUE_TRANSLATIONS" = "true" ] && [ "$final_pending" != "0" ] && [ "$run_accepted_total" != "0" ] && [ "$run_deferred_total" = "0" ]; then
             echo "Queueing continuation run: pendingCalibration=$final_pending; acceptedThisRun=$run_accepted_total"
             gh workflow run static-pages.yml \
               --ref "${GITHUB_REF_NAME}" \
@@ -264,7 +246,7 @@ jobs:
               -f review_model="${COPILOT_REVIEW_MODEL:-copilot-default}" \
               -f auto_continue=true \
               -f provider_retry_count=0
-          elif { [ "${AUTO_CONTINUE_TRANSLATIONS:-true}" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; } && [ "$final_pending" != "0" ] && [ "$run_deferred_total" != "0" ]; then
+          elif { [ "$AUTO_CONTINUE_TRANSLATIONS" = "true" ] || [ "${{ github.event_name }}" = "schedule" ] || [[ "$PROVIDER_RETRY_COUNT" =~ ^[1-9][0-9]*$ ]]; } && [ "$final_pending" != "0" ] && [ "$run_deferred_total" != "0" ]; then
             retry_count="${PROVIDER_RETRY_COUNT:-0}"
             retry_limit="${PROVIDER_RETRY_LIMIT:-12}"
             retry_delay="${PROVIDER_RETRY_DELAY_SECONDS:-600}"
@@ -282,7 +264,7 @@ jobs:
                 -f translation_chunk_size="$chunk" \
                 -f translation_model="${COPILOT_TRANSLATION_MODEL:-copilot-default}" \
                 -f review_model="${COPILOT_REVIEW_MODEL:-copilot-default}" \
-                -f auto_continue=true \
+                -f auto_continue="$AUTO_CONTINUE_TRANSLATIONS" \
                 -f provider_retry_count="$next_retry"
             else
               echo "Translation provider retry limit reached (${retry_limit}); stopping auto-continuation until the next manual or scheduled run."

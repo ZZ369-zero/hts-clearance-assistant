@@ -11,6 +11,7 @@ import {
   isUsableChineseDescription
 } from "../public/description-helper.js";
 import { buildLegacyForcedLabor301Snapshot, buildPolicyRulesSnapshot } from "./policy-rule-monitor.js";
+import { lookupGlossary } from "./description-glossary.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -86,7 +87,7 @@ const sourceLabels = {
   adcvdLocal: ["AD/CVD HTS match dataset", "Local AD/CVD data snapshot", "HTS match snapshot used by the static site.", "https://access.trade.gov/adcvd"],
   epaFlags: ["EPA ACE EP3/EP5 HTS flags", "EPA / CustomsInfo public OGA lists", "EPA EP3 vehicle/engine and EP5 pesticide/device exact HTS filing prompts.", "https://www.epa.gov/importing-exporting"],
   fdaFlags: ["FDA FD1-FD4 HTS flags", "FDA / CustomsInfo public OGA lists", "FDA flag meanings and exact HTS code lists used for FD1-FD4 entry prompts.", "https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags"],
-  translations: ["商品中文描述缓存", "GitHub Copilot 强模型 + HTS术语校准", "强模型翻译并通过数字、范围与法律限定词校验的双语商品描述；访客浏览时不再逐条等待在线翻译。", ""]
+  translations: ["商品中文描述缓存", "本地词库与 GitHub Copilot", "中文供参考。已收录的本地译文仍需复核，归类以英文原文为准。", ""]
 };
 
 const section232WoodProductsSourceUrl = "https://content.govdelivery.com/accounts/USDHSCBP/bulletins/3f69699";
@@ -988,14 +989,14 @@ function sanitizeAdCvdSnapshot(data) {
 
 async function exportTranslations(manifest) {
   console.log("Building verified description translation cache...");
-  const old = await readJsonSafe(path.join(dataDir, "translations.json"), { generatedAt: "", values: {} });
-  const index = await readJsonSafe(path.join(dataDir, "hts-search-index.json"), { value: [] });
-  const chapterRows = [];
+  const old = JSON.parse(await readFile(path.join(dataDir, "translations.json"), "utf8"));
+  if (!old.values || !manifest.chapters?.length) throw new Error("Missing translations or HTS manifest.");
+  const rows = [];
   for (const [chapter] of manifest.chapters || []) {
-    const data = await readJsonSafe(path.join(chaptersDir, `${chapter}.json`), { value: [] });
-    chapterRows.push(...(data.value || []));
+    const data = JSON.parse(await readFile(path.join(chaptersDir, `${chapter}.json`), "utf8"));
+    rows.push(...data.value);
   }
-  const rows = chapterRows.length ? chapterRows : (index.value || []);
+  if (rows.length !== manifest.counts.htsRows) throw new Error("Incomplete HTS snapshot.");
   const values = {};
   const methods = {};
 
@@ -1006,7 +1007,6 @@ async function exportTranslations(manifest) {
     }
   }
 
-  let coveredRows = 0;
   const descriptions = new Set();
   for (const row of rows) {
     const description = String(row.description || "").trim();
@@ -1016,13 +1016,14 @@ async function exportTranslations(manifest) {
     descriptions.add(description);
     const exact = getExactDescriptionZh(row);
     const deterministic = getDeterministicDescriptionZh(row);
-    const translation = exact || deterministic || values[description] || getPreferredDescriptionZh(row) || "";
+    const draft = !values[description] || methods[description] === "local-glossary"
+      ? lookupGlossary(description) : "";
+    const translation = exact || draft || values[description] || deterministic || getPreferredDescriptionZh(row) || "";
     if (isUsableChineseDescription(translation)) {
       values[description] = translation;
       methods[description] = exact
         ? "curated"
         : (methods[description] || (deterministic && translation === deterministic ? "deterministic:chemical-structured" : "local-glossary"));
-      coveredRows += 1;
     }
   }
   for (const description of Object.keys(values)) {
@@ -1041,6 +1042,7 @@ async function exportTranslations(manifest) {
       .filter(([description, count]) => descriptions.has(description) && Number(count) > 0)
   );
 
+  const coveredRows = rows.filter(row => values[String(row.description || "").trim()]).length;
   const baseCoverage = {
     totalRows: rows.length,
     coveredRows,
@@ -1050,14 +1052,15 @@ async function exportTranslations(manifest) {
     calibratedDescriptions,
     pendingCalibration: Math.max(0, descriptions.size - calibratedDescriptions)
   };
-  const existingTranslationDetail = (manifest.sources || []).find((source) => source.id === "translations")?.state?.detail || {};
+  const existingState = (manifest.sources || []).find((source) => source.id === "translations")?.state;
+  const existingTranslationDetail = existingState?.detail || {};
   const progressDetail = preserveTranslationProgress({
-    ...existingTranslationDetail,
-    ...(old.coverage || {})
+    ...(old.coverage || {}),
+    ...existingTranslationDetail
   }, baseCoverage);
   const data = {
     generatedAt: now,
-    sourceGeneratedAt: index.generatedAt || "",
+    sourceGeneratedAt: manifest.htsFetchedAt || old.sourceGeneratedAt || "",
     coverage: {
       ...baseCoverage,
       ...progressDetail
@@ -1069,6 +1072,9 @@ async function exportTranslations(manifest) {
   await writeJson(path.join(dataDir, "translations.json"), data);
   manifest.counts = { ...(manifest.counts || {}), translations: Object.keys(data.values).length };
   setSourceState(manifest, "translations", {
+    status: progressDetail.failedThisRun ? "warning" : "ok",
+    message: progressDetail.failedThisRun ? "上次翻译仍有未通过或延期的词条" : "中文词库已更新",
+    totalDescriptions: descriptions.size,
     count: Object.keys(data.values).length,
     coveredRows,
     totalRows: rows.length,
@@ -1097,7 +1103,7 @@ function mergeSources(existing, selected, counts) {
     for (const id of config.ids) {
       const labels = sourceLabels[id] || [id, id, ""];
       const current = byId.get(id) || {};
-      const refreshConfiguredLabel = id === "section232";
+      const refreshConfiguredLabel = id === "section232" || id === "translations";
       const existingState = current.state || {};
       const existingDetail = existingState.detail || {};
       const preserveNonOkStatus = existingState.status && existingState.status !== "ok";
@@ -1190,6 +1196,7 @@ function sourceOrder(id) {
 
 function preserveTranslationProgress(previousCoverage, currentCoverage) {
   const preservedKeys = [
+    "lastTranslationAt",
     "cachedBeforeRun",
     "calibratedBeforeRun",
     "acceptedThisRun",

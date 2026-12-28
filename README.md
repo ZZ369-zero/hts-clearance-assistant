@@ -54,7 +54,16 @@ npm run export:static
 - AD/CVD 每 24 小时检查官方站点可用性。案件匹配使用本地整理表，未提供外部 CSV 时沿用仓库快照，并合并已核实的税号变更。
   - [美国商务部 A-570-899](https://beta.trade.gov/adcvd?adcvdcase=A-570-899) 的范围原文列出原税号 3921.19.0000 及拆分后的 3921.19.0010、3921.19.0090。页面提示核查中国艺术画布的书面范围，不自动计入反倾销税。
 - 棉费 Import Assessment：每 24 小时刷新。
-- 中文翻译缓存：每周刷新或按新增数据触发。
+- 中文翻译缓存每天计划运行 4 次。每批默认 60 条，约 80% 补缺译，20% 复核已有中文，任一队列不足时由另一队列补齐。优先尝试失败次数少、能覆盖更多行的词条。整批未通过时保留尝试次数，下次轮换。
+
+### 维护中文词库
+
+在同步中心查看「商品中文描述缓存」。缺中文为零代表每个英文词条都有中文，已有中文待复核为零代表本地词条已处理完。历史校准统计包含人工指定、模型和结构化化学品规则，不等于全部经人工审校。最终归类请核对英文原文。
+
+1. 固定译法和完整句型写在 `scripts/description-glossary.js`。推送到 main 时自动合并到 `public/data/translations.json`，标为待复核。离线重建使用 `npm run export:static:translations`。
+2. 需要加速时，在 GitHub Actions 的 Static data and GitHub Pages 中选择 Run workflow，scope 选 translations，单次上限和检查点可设为 60，auto_continue 选 false。开启连续运行会消耗额外的 Copilot 额度。检查点保存后由 Pages 发布。
+3. 反复退回的词条可按 `translations.json` 中的 attempts 排序查看。日志 Retry reasons 区分未返回译文、复核未通过、数字或限定词不一致。模型未明确同意时不会计入本轮校准。
+4. 可选离线草稿使用本机已安装的 Argos 英中 1.9 模型及 Python 的 ctranslate2、sentencepiece。运行 `python scripts/build-description-drafts.py`，结果追加到本地 `.tools/description-drafts.jsonl`，不会自动发布。按英文原文核对后再将选定译文写入词库。模型来源为 Jörg Tiedemann 和 Santhosh Thottingal 的 OPUS-MT（CC BY 4.0）。
 
 Actions 会生成并提交 `public/data`，然后部署 `public` 到 GitHub Pages。页面在 GitHub Pages 上会自动切换到静态数据模式；本地或云服务器运行 `server.js` 时仍优先使用动态 API。
 
