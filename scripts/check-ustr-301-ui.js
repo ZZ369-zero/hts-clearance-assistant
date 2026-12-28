@@ -140,6 +140,32 @@ function assertSprayerNotExcluded(page, row, label) {
   assert.doesNotMatch(page.els.surchargeBreakdown.textContent, /9903\.88\.03 已由 9903\.88\.69 排除/, label);
 }
 
+const { page: canvasPage } = await openPage();
+for (const code of ["3921190090", "3921190010"]) {
+  await selectHts(canvasPage, code);
+  const html = canvasPage.els.restrictionList.innerHTML;
+  assert.equal(html.match(/<b>A-570-899<\/b>/g)?.length, 1);
+  assert.match(html, /艺术画布/);
+  assert.match(html, /范围待核/);
+  assert.match(html, /未自动计入反倾销税/);
+  assert.match(html, /https:\/\/beta\.trade\.gov\/adcvd\?adcvdcase=A-570-899/);
+  assert.equal(canvasPage.els.adCvdRate.value, "0");
+  const lookup = await canvasPage.api("/api/adcvd?hts=3921.19." + code.slice(6));
+  const match = lookup.value.find(item => item.caseNumbers.includes("A-570-899"));
+  assert.equal(match.matchedHtsDigits, code);
+  assert.deepEqual([...match.orderTypes], ["AD"]);
+}
+for (const [code, count] of [["39211900", 1], ["5901902000", 1], ["3921190020", 0], ["3921130090", 0]]) {
+  const lookup = await canvasPage.api("/api/adcvd?hts=" + code);
+  assert.equal(lookup.value.filter(item => item.caseNumbers.includes("A-570-899")).length, count, code);
+}
+const originalAmount = canvasPage.els.totalDuty.textContent;
+canvasPage.els.adCvdRate.value = "5";
+canvasPage.calculate();
+assert.equal(canvasPage.els.adCvdRate.value, "5");
+assert.notEqual(canvasPage.els.totalDuty.textContent, originalAmount, "only manual AD input affects the estimate");
+console.log("AD scope UI checks passed: canvas successors, neighbors, case link, manual rate.");
+
 const current = await openPage();
 const listedRow = await selectHts(current.page, "3923210095");
 assertExcluded(current.page, listedRow);

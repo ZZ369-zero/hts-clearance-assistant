@@ -917,6 +917,14 @@ function checkCottonSnapshot(cotton) {
 
 function checkAdCvdSnapshot(adCvd) {
   const entries = adCvd.entries || [];
+  const canvas = entries.filter(entry => entry.caseNumbers?.includes("A-570-899") &&
+    entry.htsDigits === "3921190000");
+  record(
+    "Artist canvas AD scope retains both 2025 HTS successors",
+    canvas.length === 1 && canvas[0].orderTypes.join() === "AD" &&
+      ["3921190010", "3921190090"].every(code => canvas[0].htsAliases?.includes(code)),
+    JSON.stringify(canvas.map(entry => entry.htsAliases))
+  );
   const hasChinaCase = entries.some((entry) => (entry.caseNumbers || []).some((caseNumber) => /^A-570|^C-570/.test(caseNumber)));
   record(
     "AD/CVD snapshot is non-empty and keeps China case metadata",

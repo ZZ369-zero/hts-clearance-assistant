@@ -1465,6 +1465,12 @@ tbody tr.selected td:first-child {
   padding-left: 7px;
 }
 
+.adcvd-scope {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 .restriction-item.adcvd-hit .restriction-main b {
   color: #9d4b00;
 }

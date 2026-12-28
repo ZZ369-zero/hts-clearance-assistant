@@ -1,3 +1,4 @@
+import { withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261228-1";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -2025,18 +2026,18 @@ async function loadAdditionalDuties(row) {
     ]);
   }
 
-  let adCvdMatches = [];
+  let adCvdItems;
   try {
     const adCvd = await api(`/api/adcvd?hts=${encodeURIComponent(row.htsno)}`);
     if (requestId !== state.additionalDutyRequestId) {
       return;
     }
-    adCvdMatches = adCvd.value || [];
+    adCvdItems = (adCvd.value || []).map(renderAdCvdRestrictionItem);
   } catch {
     if (requestId !== state.additionalDutyRequestId) {
       return;
     }
-    adCvdMatches = [];
+    adCvdItems = ['<div class="restriction-empty">反倾销 / 反补贴数据读取失败，请另行核查。</div>'];
   }
 
   const codes = rules
@@ -2045,7 +2046,6 @@ async function loadAdditionalDuties(row) {
 
   if (!rules.length) {
     state.additionalDutyBreakdown = [];
-    const adCvdItems = adCvdMatches.map(renderAdCvdRestrictionItem);
     els.additionalDutyList.innerHTML = row.additionalDuties
       ? `<div class="additional-duty-item"><strong>官方附加税字段</strong><p>${escapeHtml(row.additionalDuties)}</p></div>`
       : `<div class="empty-mini">未从脚注提取到 Chapter 99 附加税项。</div>`;
@@ -2111,7 +2111,7 @@ async function loadAdditionalDuties(row) {
     }
 
     const renderedRestrictionItems = renderRestrictionGroups(restrictionItems);
-    renderedRestrictionItems.push(...adCvdMatches.map(renderAdCvdRestrictionItem));
+    renderedRestrictionItems.push(...adCvdItems);
 
     els.additionalDutyList.innerHTML = additionalDutyItems.join("");
     els.restrictionList.innerHTML = renderedRestrictionItems.join("");
@@ -2149,7 +2149,7 @@ async function loadAdditionalDuties(row) {
     els.additionalDutyList.innerHTML = `<div class="empty-mini">附加税项读取失败：${escapeHtml(error.message)}</div>`;
     els.surchargeRate.textContent = "--";
     els.surchargeBreakdown.textContent = "附加税项读取失败；不含普通关税及 MPF/HMF";
-    els.restrictionList.innerHTML = `<div class="restriction-empty">附加税项读取失败：${escapeHtml(error.message)}</div>`;
+    els.restrictionList.innerHTML = `<div class="restriction-empty">附加税项读取失败：${escapeHtml(error.message)}</div>${adCvdItems.join("")}`;
     els.calcMessage.textContent = `${state.baseRateMessage} 附加税项读取失败。`;
     state.additionalDutyBreakdown = [];
     calculate();
@@ -2626,9 +2626,12 @@ function renderAdCvdRestrictionItem(match) {
   const types = match.orderTypes?.length ? match.orderTypes.join("/") : "AD/CVD";
   const cases = match.caseNumbers?.length ? match.caseNumbers.join(" / ") : "案号待核";
   const product = [match.productZh, match.productEn].filter(Boolean).join(" / ");
-  const matchedHts = match.matchedHts && match.matchedHts !== match.htsCode
+  const isCanvas = match.caseNumbers?.includes("A-570-899") && match.htsDigits === "3921190000";
+  const matchedHts = isCanvas && match.matchType === "broader"
+    ? match.htsAliases.map(formatStaticHtsDigits).join(" / ")
+    : !isCanvas && match.matchedHts && match.matchedHts !== match.htsCode
     ? `${match.htsCode || "--"} → ${match.matchedHts}`
-    : match.htsCode || "--";
+    : match.matchedHts || match.htsCode || "--";
   const title = [
     product,
     match.htsAliasNote,
@@ -2639,16 +2642,20 @@ function renderAdCvdRestrictionItem(match) {
   return `
     <div class="restriction-item adcvd-hit">
       <div class="restriction-main">
-        <strong>AD/CVD-反倾销反补贴:</strong>
+        <strong>${isCanvas ? "美国对华反倾销" : "AD/CVD-反倾销反补贴"}</strong>
         <em class="material-badge">${escapeHtml(types)}</em>
         <span>${escapeHtml(matchedHts)}</span>
         <b>${escapeHtml(cases)}</b>
         <small>${escapeHtml(product || "产品范围需复核")}</small>
       </div>
       <div class="restriction-status">
-        <span>命中清单</span>
+        <span>${isCanvas ? "范围待核" : "命中清单"}</span>
         <button class="help-dot" type="button" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">?</button>
       </div>
+      ${isCanvas ? `<small class="adcvd-scope">
+        ${escapeHtml(match.reason)} 仅凭税号不能判定征税，估算未自动计入反倾销税。
+        <a href="https://beta.trade.gov/adcvd?adcvdcase=A-570-899" target="_blank" rel="noopener noreferrer">美国商务部案件范围 ↗</a>
+      </small>` : ""}
     </div>
   `;
 }
@@ -3791,7 +3798,7 @@ function findStaticCottonPrefixMatch(normalized, rows) {
 async function staticAdCvd(hts) {
   const data = await loadStaticData("adcvd.json");
   const normalized = normalizeStaticHtsDigits(hts);
-  const matches = (data.entries || [])
+  const matches = withAdCvdScopeUpdates(data.entries || [])
     .map((entry) => {
       const normalizedEntry = normalizeStaticAdCvdEntry(entry);
       const matchedHtsDigits = getBestStaticAdCvdMatchedDigits(normalized, normalizedEntry);

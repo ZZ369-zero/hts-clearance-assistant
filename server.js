@@ -1,3 +1,4 @@
+import { withAdCvdScopeUpdates } from "./public/adcvd-scope.js";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -2142,17 +2143,30 @@ async function loadAdCvdData(force = false) {
     return cached.data;
   }
 
-  const [csv, info] = await Promise.all([
-    readFile(ADCVD_CSV_PATH, "utf8"),
-    stat(ADCVD_CSV_PATH).catch(() => null)
-  ]);
-  const records = parseCsv(csv);
-  const entries = records
-    .map(normalizeAdCvdRecord)
-    .filter((entry) => entry.htsDigits);
+  let entries;
+  let updatedAt;
+  let retainedPreviousEntries = false;
+  try {
+    const csv = await readFile(ADCVD_CSV_PATH, "utf8");
+    entries = parseCsv(csv).map(normalizeAdCvdRecord).filter(entry => entry.htsDigits);
+    updatedAt = (await stat(ADCVD_CSV_PATH)).mtime.toISOString();
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+
+  // The external CSV is optional on GitHub Pages and in standalone clones.
+  // Retain the full dataset before adding corrections, even for an empty CSV.
+  if (!entries?.length) {
+    const snapshot = JSON.parse(await readFile(path.join(publicDir, "data", "adcvd.json"), "utf8"));
+    if (!snapshot.entries?.length) throw new Error("AD/CVD 匹配数据为空");
+    entries = snapshot.entries;
+    updatedAt = snapshot.updatedAt;
+    retainedPreviousEntries = true;
+  }
   const data = {
-    entries,
-    updatedAt: info?.mtime?.toISOString?.() || "",
+    entries: withAdCvdScopeUpdates(entries),
+    updatedAt,
+    retainedPreviousEntries,
     fetchedAt: new Date().toISOString()
   };
   cache.set(key, { time: now, data });
