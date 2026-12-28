@@ -990,6 +990,13 @@ function sanitizeAdCvdSnapshot(data) {
 async function exportTranslations(manifest) {
   console.log("Building verified description translation cache...");
   const old = JSON.parse(await readFile(path.join(dataDir, "translations.json"), "utf8"));
+  const corrections = JSON.parse(await readFile(path.join(__dirname, "reviewed-descriptions.json"), "utf8"));
+  for (const [en, zh] of Object.entries(corrections)) {
+    const digits = text => (text.match(/\d+(?:\.\d+)*/g) || []).sort().join("|");
+    if (!en.trim() || typeof zh !== "string" || !isUsableChineseDescription(zh, en) || digits(en) !== digits(zh)) {
+      throw new Error(`Invalid reviewed translation for ${en}`);
+    }
+  }
   if (!old.values || !manifest.chapters?.length) throw new Error("Missing translations or HTS manifest.");
   const rows = [];
   for (const [chapter] of manifest.chapters || []) {
@@ -1014,7 +1021,7 @@ async function exportTranslations(manifest) {
       continue;
     }
     descriptions.add(description);
-    const exact = getExactDescriptionZh(row);
+    const exact = getExactDescriptionZh(row) || corrections[description];
     const deterministic = getDeterministicDescriptionZh(row);
     const draft = !values[description] || methods[description] === "local-glossary"
       ? lookupGlossary(description) : "";
@@ -1039,7 +1046,7 @@ async function exportTranslations(manifest) {
       || String(method || "").startsWith("copilot-cli:")).length;
   const attempts = Object.fromEntries(
     Object.entries(old.attempts || {})
-      .filter(([description, count]) => descriptions.has(description) && Number(count) > 0)
+      .filter(([key, count]) => descriptions.has(key) && Number(count) > 0 && (!values[key] || methods[key] === "local-glossary"))
   );
 
   const coveredRows = rows.filter(row => values[String(row.description || "").trim()]).length;
@@ -1067,6 +1074,7 @@ async function exportTranslations(manifest) {
     },
     values,
     methods,
+    failureReasons: Object.fromEntries(Object.entries(old.failureReasons || {}).filter(([key]) => attempts[key])),
     attempts
   };
   await writeJson(path.join(dataDir, "translations.json"), data);

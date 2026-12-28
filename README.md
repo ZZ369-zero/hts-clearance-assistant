@@ -62,7 +62,7 @@ npm run export:static
 
 1. 固定译法和完整句型写在 `scripts/description-glossary.js`。推送到 main 时自动合并到 `public/data/translations.json`，标为待复核。离线重建使用 `npm run export:static:translations`。
 2. 需要加速时，在 GitHub Actions 的 Static data and GitHub Pages 中选择 Run workflow，scope 选 translations，单次上限和检查点可设为 60，auto_continue 选 false。开启连续运行会消耗额外的 Copilot 额度。检查点保存后由 Pages 发布。
-3. 反复退回的词条可按 `translations.json` 中的 attempts 排序查看。日志 Retry reasons 区分未返回译文、复核未通过、数字或限定词不一致。模型未明确同意时不会计入本轮校准。
+3. 在同步中心下载待复核清单，或运行 `node scripts/export-description-review.js`。按尝试至少 3 次、缺少中文、影响行数多的顺序展示，附最多 3 个税号和上级例子。没有历史原因时显示“历史原因未记录”。日志 Retry reasons 区分未返回译文、复核未通过、数字或限定词不一致。模型未明确同意时不会计入本轮校准。
 4. 可选离线草稿使用本机已安装的 Argos 英中 1.9 模型及 Python 的 ctranslate2、sentencepiece。运行 `python scripts/build-description-drafts.py`，结果追加到本地 `.tools/description-drafts.jsonl`，不会自动发布。按英文原文核对后再将选定译文写入词库。模型来源为 Jörg Tiedemann 和 Santhosh Thottingal 的 OPUS-MT（CC BY 4.0）。
 
 Actions 会生成并提交 `public/data`，然后部署 `public` 到 GitHub Pages。页面在 GitHub Pages 上会自动切换到静态数据模式；本地或云服务器运行 `server.js` 时仍优先使用动态 API。
@@ -76,6 +76,8 @@ npm run check:policy-sentinel
 当前哨兵覆盖 Section 122 Annex II 豁免、`8471.30.0100` 不计入 122、`6307.90.98.91` 不误继承 `9903.91.01`、相关电子类 Annex II 前缀、`3304100000` 的 AM7/FD2 认证提示、232 清单和 AD/CVD 快照。校验失败时 Actions 会停止提交和部署，避免后台数据刷新成功但页面业务结论仍然异常。
 
 `npm run check:ustr-exclusions` 额外验证 301 排除规则及前端实际计算链路：`3923.21.00.95`（U.S. note 20(vvv)(iii)(8)）和 `8424.90.90.80`（U.S. note 20(vvv)(iii)(12)）是清单列名项，在中国原产及美国入境日期 `2024-06-15` 至 `2027-01-09`（含两端）时，`9903.88.03` 的 25% 由 `9903.88.69` 排除。`8421.39.01.15` 对应 note 20(vvv)(i)(13)，另需用户明确确认商品为电动空气净化设备且单台商品重量低于 36 公斤（不含 36 公斤），才排除 `9903.88.01` 的 25%；未确认或取消勾选时该 25% 仍计入。条件按当前商品保存于本次浏览会话，切换商品不会误用。页面默认按中国原产、当前美国东部日期估算，保留被排除税项及官方依据，但不计入小计或税金。此排除不影响普通关税、新301 `9903.05.31` 的 12.5% 和其他独立税项（包括适用时的 232 铝制品税项）；其他需核商品描述/重量的排除仍保留待核状态。有效期依据 [2026-11-10 官方延期通知](https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22925.htm)；到期后恢复原有 301 计算，延期须重新核实更新。
+
+确认各上下文均适用且数字、单位和限定条件完整后，把已复核的译文按英文原文为键、中文为值写入 `scripts/reviewed-descriptions.json`。此文件只放确认过的译文，导出后标为 curated，后续模型任务跳过。内置税号和指定词条优先。不同税号含义不同的短语应使用 `public/description-helper.js` 中的税号专用译文。
 
 手动测试静态模式：
 

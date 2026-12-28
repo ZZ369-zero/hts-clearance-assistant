@@ -813,6 +813,9 @@ async function refreshSyncSource(source) {
   try {
     const data = await api(`/api/sync/refresh?source=${encodeURIComponent(source)}`, { method: "POST" });
     renderSyncStatus(data);
+    if (source === "all" || source === "translations") {
+      await loadDescriptionTranslations(true);
+    }
     if (source === "all") {
       await loadStatus(true);
     }
@@ -876,6 +879,8 @@ function renderSyncCard(source) {
         <span>上次同步：${escapeHtml(formatTime(stateInfo.lastSyncAt || detail.fetchedAt))}</span>
         <span>下次自动：${escapeHtml(formatTime(stateInfo.nextSyncAt))}</span>
         <span>${escapeHtml([count, extra].filter(Boolean).join(" / ") || stateInfo.message || "--")}</span>
+        ${source.id === "translations" && window.location.hostname.endsWith(".github.io")
+          ? '<a href="./data/description-review.json" download>下载待复核词条（JSON）</a>' : ""}
         ${link ? `<a href="${escapeHtml(link)}" target="_blank" rel="noreferrer">打开来源链接</a>` : ""}
         ${detail.pdfUrl ? `<a href="${escapeHtml(detail.pdfUrl)}" target="_blank" rel="noreferrer">打开CBP HTS排除清单</a>` : ""}
       </div>

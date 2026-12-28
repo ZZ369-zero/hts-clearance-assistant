@@ -88,6 +88,7 @@ const attempts = Object.fromEntries(
     .filter(([description, count]) => descriptions.has(description) && Number(count) > 0)
 );
 const cachedBeforeRun = Object.keys(values).length;
+const failureReasons = { ...cache.failureReasons };
 const calibratedBeforeRun = Object.values(methods).filter(isCalibratedMethod).length;
 
 let deterministicAccepted = 0;
@@ -169,6 +170,7 @@ for (let offset = 0; offset < pending.length; offset += batchSize) {
     rejected += batch.length;
     for (const item of batch) {
       attempts[item.description] = Number(attempts[item.description] || 0) + 1;
+      failureReasons[item.description] = "批次处理异常";
     }
     console.warn(`Batch ${offset / batchSize + 1} deferred: ${error.message}`);
     await delay(4000);
@@ -186,6 +188,7 @@ for (let offset = 0; offset < pending.length; offset += batchSize) {
       accepted += 1;
     } else {
       attempts[item.description] = Number(attempts[item.description] || 0) + 1;
+      failureReasons[item.description] = result.failures.get(item.description) || "模型未返回译文";
       rejected += 1;
     }
   }
@@ -236,7 +239,8 @@ const updatedCache = {
   }),
   values: sortedValues,
   methods: sortedMethods,
-  attempts: sortedAttempts
+  attempts: sortedAttempts,
+  failureReasons: Object.fromEntries(Object.entries(failureReasons).filter(([key]) => sortedAttempts[key]))
 };
 await writeJson(translationsPath, updatedCache);
 
@@ -272,12 +276,14 @@ await writeJson(manifestPath, manifest);
 
 async function translateAndReviewBatch(items) {
   const accepted = new Map();
+  const failuresByKey = new Map();
   let remaining = [...items];
   let translated = 0;
   let reviewed = 0;
   let qualityRetries = 0;
 
   for (let cycle = 1; cycle <= qualityCycles && remaining.length; cycle += 1) {
+    for (const item of remaining) failuresByKey.set(item.description, "模型未返回译文");
     console.log(`Quality cycle ${cycle}/${qualityCycles}: translating ${remaining.length} descriptions.`);
     let translations;
     try {
@@ -334,6 +340,14 @@ async function translateAndReviewBatch(items) {
         accepted.set(candidate.item.description, reviewedTranslation);
       } else {
         const reason = !review ? "missing-review" : !review.approved ? "review-rejected" : failures[0].split(":")[0];
+        const reasonText = {
+          "missing-review": "缺少有效复核结果",
+          "review-rejected": "复核未通过",
+          "unusable-chinese": "中文不完整或包含未识别的外文",
+          "numeric-mismatch": "数字不一致",
+          "legal-boundary": "范围或限定词不一致"
+        };
+        failuresByKey.set(candidate.item.description, reasonText[reason] || reason);
         reasons.set(reason, (reasons.get(reason) || 0) + 1);
         retry.push(candidate.item);
       }
@@ -356,6 +370,7 @@ async function translateAndReviewBatch(items) {
 
   return {
     accepted,
+    failures: failuresByKey,
     translated,
     reviewed,
     qualityRetries

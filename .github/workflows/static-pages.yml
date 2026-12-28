@@ -274,6 +274,9 @@ jobs:
       - name: Run description translation checks
         run: npm run check:descriptions
 
+      - name: Build HTS translation review queue
+        run: node scripts/export-description-review.js
+
       - name: Run HTS search ranking checks
         run: npm run check:search-ranking
 
@@ -302,6 +305,10 @@ jobs:
       - name: Configure Pages
         if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
+
+      - name: Include current review queue in Pages
+        if: github.ref == 'refs/heads/main'
+        run: cp .tools/description-review.json public/data/description-review.json
 
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main'

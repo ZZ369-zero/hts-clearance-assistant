@@ -41,7 +41,7 @@ def main():
                                              batch_type="tokens", replace_unknowns=True,
                                              max_input_length=0, max_decoding_length=512)
             for en, result in zip(batch, results):
-                zh = tokenizer.decode(result.hypotheses[0]).strip()
+                zh = tokenizer.decode(result.hypotheses[0]).replace("▁", " ").strip()
                 flags = []
                 if not re.search(r"[\u3400-\u9fff]", zh) or re.search(r"[A-Za-z]{3,}", zh):
                     flags.append("文字")
