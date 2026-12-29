@@ -233,6 +233,22 @@ const broad = await itaPage.api("/api/adcvd?hts=44121005");
 assert.ok(!broad.value.some(row => row.itaCheckedAt), "don't widen ten-digit ITA matches");
 console.log("Official review, AD/CVD matching and manual-only rate tests passed.");
 
+const {page:splitPage} = await openPage({date:"2026-07-01T04:00:00Z"});
+for (const digits of ["3926909915","3926909920"]) {
+  const row = await selectHts(splitPage,digits);
+  assert.match(splitPage.renderAdditionalCodes(row),/9903\.88\.15 7\.5% 已排除/);
+  assert.match(splitPage.els.restrictionList.innerHTML,/20\(vvv\)\(iv\)\(4\)/);
+  assert.match(splitPage.els.restrictionList.innerHTML,/2026-07-01/);
+  assert.doesNotMatch(splitPage.els.restrictionList.innerHTML,/9903\.88\.15 的 25%|无豁免/);
+  assert.ok(!splitPage.state.additionalDutyBreakdown.some(r=>r.code==="9903.88.15"));
+}
+const {page:preSplit} = await openPage({date:"2026-07-01T03:59:59Z"});
+await selectHts(preSplit,"3926909915");
+assert.ok(preSplit.state.additionalDutyBreakdown.some(r=>r.code==="9903.88.15" && r.rate===7.5));
+const {page:missingListing} = await openPage({missingHeading:true});
+await selectHts(missingListing,"3926909920");
+assert.ok(missingListing.state.additionalDutyBreakdown.some(r=>r.code==="9903.88.15" && r.rate===7.5));
+
 const { page: toolsPage } = await openPage();
 await selectHts(toolsPage, "8201600000");
 const tools = toolsPage.els;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period } from "../public/ustr-301-exclusion-engine.js";
+import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period, listedExclusionHeading } from "../public/ustr-301-exclusion-engine.js";
 
 const chapter99 = JSON.parse(await readFile(new URL("../public/data/chapter99.json", import.meta.url), "utf8"));
 const rowsByCode = new Map(chapter99.value.filter((row) => ["9903.88.01", "9903.88.03", "9903.88.69"].includes(row.htsno)).map((row) => [row.htsno, row]));
@@ -208,4 +208,45 @@ assert.deepEqual(rules, originalRules, "Input rules are not mutated");
 assert.deepEqual(sprayerRules, originalSprayerRules, "Sprayer input rules are not mutated");
 assert.deepEqual([...rowsByCode], originalRows, "Official rows are not mutated");
 
+// Compare the current HTS index and headings with the enumerated rows in
+// USITC Revision 24, Ch. 99 pp. 488, 490–492, 495. No parent-level inference.
+const search = JSON.parse(await readFile(new URL("../public/data/hts-search-index.json",import.meta.url),"utf8"));
+const allHeadings = new Map(chapter99.value.map(r=>[r.htsno,r]));
+const matched = search.value.filter(r=>listedExclusionHeading(r.htsno,new Set(r.additionalDutyCodes || [])));
+const groups = {};
+for (const r of matched) {
+  const base = r.additionalDutyCodes.find(c=>listedExclusionHeading(r.htsno,new Set([c])));
+  assert.ok(base);
+  groups[base] = (groups[base] || 0)+1;
+  const digits = r.htsno.replaceAll(".","");
+  const split = ["3926909915","3926909920"].includes(digits);
+  const start = split ? "2026-07-01" : "2024-06-15";
+  const percent = base === "9903.88.15" ? 7.5 : 25;
+  const input = [{...rules[0],code:base,rate:percent},rules[1],rules[2]];
+  const evaluate = (entryDate,originCountry="China",map=allHeadings)=>
+    applyChapter99ExclusionRules(input,map,r,{entryDate,originCountry});
+  for (const date of [start,"2027-01-09"]) {
+    const out = evaluate(date);
+    assert.equal(out[0].exclusionApplies,true,r.htsno);
+    assert.equal(out[0].exemptionValidFrom,start);
+    assert.ok(out[0].summaryZh.includes(percent+"% 已排除"));
+    assert.equal(total(out),12.5);
+  }
+  for (const out of [evaluate("2027-01-10"),evaluate("2026-11-20","Mexico"),
+    evaluate(split ? "2026-06-30":"2024-06-14"),evaluate("bad date"),
+    evaluate("2026-11-20","China",new Map([[base,allHeadings.get(base)]])),
+    evaluate("2026-11-20","China",new Map(allHeadings).set(base,{...allHeadings.get(base),general:"+ 9%"}))]) {
+    assert.notEqual(out[0].exclusionApplies,true,r.htsno);
+    assert.equal(total(out),percent+12.5);
+  }
+  for (const wrong of [digits.slice(0,8),digits+"X",digits+"1"]) {
+    assert.equal(listedExclusionHeading(wrong,new Set([base])),"");
+  }
+  assert.equal(listedExclusionHeading(digits,new Set(["9903.88.04"])),"");
+}
+assert.deepEqual(groups,{"9903.88.01":3,"9903.88.02":3,"9903.88.03":14,"9903.88.15":9});
+for (const code of ["3926909910","5603920090","8421390115"]) {
+  assert.equal(listedExclusionHeading(code,new Set(Object.keys(groups))),"");
+}
+console.log("Passed all 29 current statistical listings, splits, rate and origin guards.");
 console.log("USTR 301 exclusion sentinels passed: official listed HTS, origin, inclusive U.S. entry dates, missing-evidence safeguards, unchanged ordinary/other duties, and conditional product exclusions.");

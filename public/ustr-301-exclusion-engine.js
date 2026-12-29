@@ -4,18 +4,6 @@ export const VALID_TO = "2027-01-09";
 // Only these officially verified scopes can affect estimates. Product-specific
 // entries additionally require an explicit confirmation; an HTS match is not enough.
 const VERIFIED_PRODUCT_EXCLUSIONS = new Map([
-  ["3923210095", {
-    baseCode: "9903.88.03",
-    displayHts: "3923.21.00.95",
-    officialStatisticalNumber: "3923.21.0095",
-    noteReference: "U.S. note 20(vvv)(iii)(8)"
-  }],
-  ["8424909080", {
-    baseCode: "9903.88.03",
-    displayHts: "8424.90.90.80",
-    officialStatisticalNumber: "8424.90.9080",
-    noteReference: "U.S. note 20(vvv)(iii)(12)"
-  }],
   ["8421390115", {
     baseCode: "9903.88.01",
     displayHts: "8421.39.01.15",
@@ -25,6 +13,51 @@ const VERIFIED_PRODUCT_EXCLUSIONS = new Map([
     conditionLabel: "确认商品为电动空气净化设备，单台商品重量低于 36 公斤（不含 36 公斤）"
   }]
 ]);
+
+// USITC 2026 HTS Rev. 24, Ch. 99, 20(vvv), PDF pp. 488, 490–492 and 495.
+// Only the items that enumerate statistical numbers without additional product
+// descriptions. Explicit item numbers keep a split from shifting later citations.
+const directListings = [
+  ["i", "01", [
+    [1,"8483509040"], [2,"8607211000"], [3,"9030904600"]
+  ]],
+  ["ii", "02", [
+    [1,"9025198010"], [2,"9025198020"], [3,"9025198085"]
+  ]],
+  ["iii", "03", [
+    [1,"0304725000"], [2,"0304831015"], [3,"0304831020"],
+    [4,"0304835015"], [5,"0304835020"], [6,"0304835090"],
+    [7,"3808945010"], [8,"3923210095"], [9,"5603920070"], [9,"5603920095"],
+    [10,"5603930090"], [11,"6505008015"], [12,"8424909080"], [13,"8425310100"]
+  ]],
+  ["iv", "15", [
+    [1,"0505100050"], [2,"0505100055"], [3,"3401190000"],
+    [4,"3926909915","2026-07-01"], [4,"3926909920","2026-07-01"],
+    [5,"5504100000"], [6,"6210105010"], [7,"6210105090"], [8,"6506106030"]
+  ]]
+];
+for (const [part, suffix, listings] of directListings) {
+  for (const [item, digits, from = VALID_FROM] of listings) {
+    if (!/^\d{10}$/.test(digits) || VERIFIED_PRODUCT_EXCLUSIONS.has(digits)) throw Error("Invalid or duplicate 301 listing");
+    VERIFIED_PRODUCT_EXCLUSIONS.set(digits, {
+      baseCode: "9903.88." + suffix,
+      displayHts: digits.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})$/, "$1.$2.$3.$4"),
+      officialStatisticalNumber: digits.replace(/^(\d{4})(\d{2})(\d{4})$/, "$1.$2.$3"),
+      noteReference: "U.S. note 20(vvv)(" + part + ")(" + item + ")",
+      from
+    });
+  }
+}
+
+// The footnotes can omit the exclusion heading. Request it only for a
+// separately enumerated exact number with its matching base duty. The
+// calculation still requires both official headings and the verified period.
+export function listedExclusionHeading(htsno, codes) {
+  const key = String(htsno || "").replace(/[.\s]/g,"");
+  const item = VERIFIED_PRODUCT_EXCLUSIONS.get(key);
+  return item && !item.conditionKey && codes.has(item.baseCode) ? EXCLUSION_CODE : "";
+}
+
 const OFFICIAL_SOURCES = [
   {
     label: "USTR 2024 排除清单：U.S. note 20(vvv)",
@@ -35,6 +68,15 @@ const OFFICIAL_SOURCES = [
     url: "https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22925.htm"
   }
 ];
+function sourcesFor(item) {
+  const sources = OFFICIAL_SOURCES.map(source=>({...source}));
+  if (item?.from && item.from !== VALID_FROM) sources.push({
+    label:"USITC 2026 年 7 月换号表 · 第 44 页",
+    url:"https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_july_1_2026_final.pdf#page=44"
+  });
+  return sources;
+}
+
 const ENTRY_DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
   year: "numeric",
@@ -113,6 +155,7 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
 
   const productDigits = String(subjectRow?.htsno || "").replace(/[.\s]/g, "");
   const listedExclusion = VERIFIED_PRODUCT_EXCLUSIONS.get(productDigits);
+  const validFrom = listedExclusion?.from || VALID_FROM;
   const entryDate = normalizeUstrEntryDate(
     context.entryDate !== undefined ? context.entryDate
       : context.referenceDate !== undefined ? context.referenceDate : new Date()
@@ -138,7 +181,7 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
       && excludedBy === EXCLUSION_CODE
       && hasVerifiedListedExclusionRelationship(row, rowsByCode.get(EXCLUSION_CODE), listedExclusion.baseCode);
     const disputedPeriod = Boolean(verifiedRelationship && !chapter99Period(rowsByCode.get(EXCLUSION_CODE))?.agrees);
-    const activeDate = Boolean(!disputedPeriod && entryDate && entryDate >= VALID_FROM && entryDate <= VALID_TO);
+    const activeDate = Boolean(!disputedPeriod && entryDate && entryDate >= validFrom && entryDate <= VALID_TO);
     const conditionConfirmed = listedExclusion?.conditionKey
       ? context.productConditions?.[listedExclusion.conditionKey] === true : true;
     const ustrProductCondition = listedExclusion?.conditionKey && code === listedExclusion.baseCode
@@ -155,6 +198,7 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
             : !verifiedRelationship ? "官方条款读取不完整，暂不能应用排除，请刷新数据。"
             : "按美国当前日期估算；勾选后仅排除本项 25%，其他税项仍分别计算。"
         } : null;
+    const rateText = code === "9903.88.15" ? "7.5%" : "25%";
     const autoExempt = verifiedRelationship && isChinaOrigin && activeDate && conditionConfirmed;
     if (autoExempt) {
       nextRules.push({
@@ -166,17 +210,18 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
         exemptionMatchedHts: listedExclusion.displayHts,
         exemptionStatus: "已排除",
         exemptionEntryDate: entryDate,
-        exemptionValidFrom: VALID_FROM,
+        exemptionValidFrom: validFrom,
         exemptionValidTo: VALID_TO,
         exemptionSourceUrl: OFFICIAL_SOURCES[0].url,
-        exemptionSources: OFFICIAL_SOURCES.map((source) => ({ ...source })),
+        exemptionSources: sourcesFor(listedExclusion),
         ustrProductCondition,
-        summaryZh: `${listedExclusion.displayHts} 符合 ${listedExclusion.noteReference} 排除规则${listedExclusion.conditionKey ? "，已确认商品为电动空气净化设备且单台重量低于 36 公斤" : ""}；按中国原产、美国消费入境/提取消费日期 ${entryDate}，适用 ${EXCLUSION_CODE}，${listedExclusion.baseCode} 的 25% 已排除，不计入估算。`,
-        note: `${rule.note || "301 加征项"}；官方统计号 ${listedExclusion.officialStatisticalNumber}，按归类正确、中国原产${listedExclusion.conditionKey ? "、已确认的商品描述和重量条件" : ""}及有效日期计算。排除有效期 ${VALID_FROM} 至 ${VALID_TO}（含当日，按美国东部日期）；依据 USTR 89 FR 46948 及 2026 年延期通知。普通关税及其他适用税项仍分别计算。`
+        summaryZh: `${listedExclusion.displayHts} 符合 ${listedExclusion.noteReference} 排除规则${listedExclusion.conditionKey ? "，已确认商品为电动空气净化设备且单台重量低于 36 公斤" : ""}；按中国原产、美国消费入境/提取消费日期 ${entryDate}，适用 ${EXCLUSION_CODE}，${listedExclusion.baseCode} 的 ${rateText} 已排除，不计入估算。`,
+        note: `${rule.note || "301 加征项"}；官方统计号 ${listedExclusion.officialStatisticalNumber}，按归类正确、中国原产${listedExclusion.conditionKey ? "、已确认的商品描述和重量条件" : ""}及有效日期计算。本统计号适用期 ${validFrom} 至 ${VALID_TO}（含当日，按美国东部日期）；依据 USTR 89 FR 46948 及 2026 年延期通知。普通关税及其他适用税项仍分别计算。`
       });
       continue;
     }
 
+    const beforeListing = Boolean(listedExclusion?.from && entryDate && entryDate < validFrom);
     const prompt = buildUstr301ExclusionPrompt({ baseCode: code, exclusionCode: excludedBy, exclusionRow: rowsByCode.get(excludedBy), productDigits });
     if (disputedPeriod) Object.assign(prompt, {
       conditionZh:"请核对第 99 章原文和 USTR 最新公告。核实前保留基础加征项。",expiryLabel:"期限待核"
@@ -185,11 +230,11 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
       ...rule,
       possibleExemptions: [...(rule.possibleExemptions || []).filter((item) => item.code !== excludedBy), prompt],
       exemptionCode: excludedBy,
-      exemptionStatus: disputedPeriod ? "期限待核" : listedExclusion && entryDate > VALID_TO ? "排除已截止" : "条件豁免",
+      exemptionStatus: disputedPeriod ? "期限待核" : beforeListing ? "尚未生效" : listedExclusion && entryDate > VALID_TO ? "排除已截止" : "条件豁免",
       exemptionSourceUrl: prompt.sourceUrl,
-      exemptionSources: listedExclusion ? OFFICIAL_SOURCES.map((source) => ({ ...source })) : undefined,
+      exemptionSources: listedExclusion ? sourcesFor(listedExclusion) : undefined,
       ustrProductCondition,
-      summaryZh: disputedPeriod ? "9903.88.69 期限待核，保留基础加征项，不自动排除。" : ustrProductCondition
+      summaryZh: beforeListing ? `该统计号自 ${validFrom} 起适用，未自动排除。` : disputedPeriod ? "9903.88.69 期限待核，保留基础加征项，不自动排除。" : ustrProductCondition
         ? `${listedExclusion.noteReference}：电动空气净化设备、单台商品重量低于 36 公斤，可按 ${EXCLUSION_CODE} 排除 ${listedExclusion.baseCode} 的 25%；有效至 ${VALID_TO}（美国东部日期）。${ustrProductCondition.available ? "商品条件未确认时仍计入该 25%。" : ustrProductCondition.message}`
         : rule.summaryZh,
       note: `${rule.note || "301 加征项"}；${excludedBy} 为可能适用的 USTR 产品排除项，需按商品描述、重量、原产国和美国消费入境/提取消费日期复核。`
@@ -218,7 +263,9 @@ function hasHeadingReference(row, code) {
 function hasVerifiedListedExclusionRelationship(baseRow, exclusionRow, baseCode) {
   const baseDescription = `${baseRow?.description || ""} ${baseRow?.descriptionEn || ""}`;
   const exclusionDescription = `${exclusionRow?.description || ""} ${exclusionRow?.descriptionEn || ""}`;
+  const rate = String(baseRow?.general || "").trim().match(/(?:plus|\+)\s*(\d+(?:\.\d+)?)\s*%$/i);
   return baseRow?.htsno === baseCode && exclusionRow?.htsno === EXCLUSION_CODE
+    && Number(rate?.[1]) === (baseCode === "9903.88.15" ? 7.5 : 25)
     && /Except as provided in headings?[^;]*\b9903\.88\.69\b/i.test(baseDescription)
     && /product of China/i.test(exclusionDescription)
     && /U\.S\.\s*note\s*20\s*\(vvv\)/i.test(exclusionDescription)
@@ -246,8 +293,8 @@ function getKnownUstr301ExclusionPrompt(productDigits, exclusionCode) {
   if (listedExclusion && exclusionCode === EXCLUSION_CODE) {
     return {
       titleZh: listedExclusion.conditionKey ? "电动空气净化设备条件排除" : "清单列名排除",
-      summaryZh: `${listedExclusion.conditionKey ? "电动空气净化设备，单台商品重量低于 36 公斤（不含 36 公斤），归入" : "统计申报号"} ${listedExclusion.officialStatisticalNumber} 明确列入 ${listedExclusion.noteReference} 排除清单，符合条件时不叠加 ${listedExclusion.baseCode} 的 25%。`,
-      conditionZh: `需确认商品正确归入 ${listedExclusion.displayHts}${listedExclusion.conditionKey ? "、商品为电动空气净化设备且单台重量严格低于 36 公斤" : ""}、中国原产、美国消费入境/提取消费日期在 ${VALID_FROM} 至 ${VALID_TO}（含当日），且已取得官方基础条款及排除条款`,
+      summaryZh: `${listedExclusion.conditionKey ? "电动空气净化设备，单台商品重量低于 36 公斤（不含 36 公斤），归入" : "统计申报号"} ${listedExclusion.officialStatisticalNumber} 明确列入 ${listedExclusion.noteReference} 排除清单，符合条件时不叠加 ${listedExclusion.baseCode} 的 ${listedExclusion.baseCode === '9903.88.15' ? '7.5%' : '25%'}。`,
+      conditionZh: `需确认商品正确归入 ${listedExclusion.displayHts}${listedExclusion.conditionKey ? "、商品为电动空气净化设备且单台重量严格低于 36 公斤" : ""}、中国原产、美国消费入境/提取消费日期在 ${listedExclusion.from || VALID_FROM} 至 ${VALID_TO}（含当日），且已取得官方基础条款及排除条款`,
       expiryLabel: VALID_TO
     };
   }

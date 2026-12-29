@@ -37,7 +37,7 @@ import {
   VEHICLE_REMEDY_CHOICE_GROUP
 } from "./vehicle-duty-choice-engine.js?v=20260801-vehicle-choice-1";
 import { getChapterTitle } from "./chapter-titles.js?v=20260729-bilingual-chapters";
-import { applyChapter99ExclusionRules } from "./ustr-301-exclusion-engine.js?v=20261230-review-1";
+import { applyChapter99ExclusionRules, listedExclusionHeading } from "./ustr-301-exclusion-engine.js?v=20261230-listed-2";
 import { rankHtsSearchCandidates } from "./search-ranking.js?v=20260729-relevance-ranking-1";
 import {
   describeSection232Condition,
@@ -284,7 +284,7 @@ const dutyRuleCatalog = {
     rate: 25,
     autoApply: true,
     summaryZh: "301 对中国原产商品加征，编码 9903.88.04，当前税率 +25%。",
-    exemptionStatus: "无豁免",
+    exemptionStatus: "需复核",
     note: "USITC Chapter 99 U.S. note 20(g) 覆盖的中国原产商品附加税；需确认排除统计号和原产国。"
   },
   "9903.88.15": {
@@ -294,7 +294,7 @@ const dutyRuleCatalog = {
     rate: 7.5,
     autoApply: true,
     summaryZh: "301 对中国原产商品加征，常见编码 9903.88.15，当前税率 +7.5%。",
-    exemptionStatus: "无豁免",
+    exemptionStatus: "需复核",
     note: "中国原产商品常见加征规则，需确认排除清单和原产国。"
   },
   "9903.05.31": {
@@ -617,7 +617,7 @@ function getUstrExclusionContext(row) {
 async function loadUstrExclusionRows(force = false) {
   state.ustrExclusionRows = new Map();
   try {
-    const data = await api(`/api/additional-duties?codes=9903.88.01,9903.88.02,9903.88.03,9903.88.69${force ? "&refresh=1" : ""}`);
+    const data = await api(`/api/additional-duties?codes=9903.88.01,9903.88.02,9903.88.03,9903.88.15,9903.88.69${force ? "&refresh=1" : ""}`);
     state.ustrExclusionRows = new Map((data.value || []).map((row) => [row.htsno, row]));
   } catch (error) {
     console.warn(`USTR exclusion headings unavailable: ${error.message}`);
@@ -1977,6 +1977,8 @@ function normalizeRuntimeAdditionalDutyCodes(row, codes = []) {
       values.add(rule.code);
     }
   }
+  const exclusionHeading = listedExclusionHeading(row?.htsno, values);
+  if (exclusionHeading) values.add(exclusionHeading);
   return [...values].sort();
 }
 
