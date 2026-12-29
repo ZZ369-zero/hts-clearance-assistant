@@ -5,7 +5,8 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: "23,53 * * * *"
+    # One independent review at 14:47 Asia/Shanghai, between the two releases.
+    - cron: "47 6 * * *"
   workflow_dispatch:
 
 permissions:

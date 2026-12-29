@@ -1,5 +1,5 @@
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
-import { sourceHealth, htsFreshness } from "./source-health.js?v=20261230-1";
+import { sourceHealth, htsFreshness } from "./source-health.js?v=20261230-daily";
 import { transferAlerts } from "./hts-transfers.js?v=1";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261229-3";
@@ -1106,7 +1106,7 @@ function renderSyncCard(source) {
         ${audit?.excluded?.length ? `<details><summary>查看注释 20(g) 例外</summary>${escapeHtml(audit.excluded.join(" · "))}</details>` : ""}
         <span>${source.id === "htsStatus" ? "上次全量获取" : "上次成功获取"}：${escapeHtml(formatTime(stateInfo.lastSyncAt))}</span>
         ${source.id === "htsStatus" && stateInfo.status === "ok" && detail.checkMode === "unchanged" ?
-          "<span>已比对版本、章节目录、第 99 章及 301 映射，未发现变化。每 6 小时计划全量复查。</span>" : ""}
+          "<span>已比对版本、章节目录、第 99 章及 301 映射，未发现变化。每天计划更新两次。</span>" : ""}
         <span>上次检查：${escapeHtml(formatTime(stateInfo.lastCheckedAt || stateInfo.lastSyncAt || detail.fetchedAt))}</span>
         ${version ? `<span>${label}：${escapeHtml(version)}</span>` : ""}
         ${notes ? `<span class="sync-warning">${escapeHtml(notes)}</span>` : ""}
@@ -1118,7 +1118,7 @@ function renderSyncCard(source) {
         ${detail.pdfUrl ? `<a href="${escapeHtml(detail.pdfUrl)}" target="_blank" rel="noreferrer">打开CBP HTS排除清单</a>` : ""}
       </div>
       <div class="sync-card-actions">
-        <small>周期：约 ${escapeHtml(String(source.intervalMinutes || "--"))} 分钟</small>
+        <small>计划周期 ${source.intervalMinutes && source.intervalMinutes % 60 === 0 ? escapeHtml(String(source.intervalMinutes / 60)) + " 小时" : escapeHtml(String(source.intervalMinutes || "--")) + " 分钟"}</small>
         ${shouldUseStaticApi() ? "<small>静态数据</small>" : `<button class="secondary-button" type="button" data-sync-source="${escapeHtml(source.id)}">刷新</button>`}
       </div>
     </article>

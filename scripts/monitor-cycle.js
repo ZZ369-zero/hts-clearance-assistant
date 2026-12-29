@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { inspectFeeds, inspectRuns } from "./monitor-health.js";
 
 const minute = 60000;
-export const period = 5 * minute;
+export const period = 24 * 60 * minute;
 export const duration = 7 * 86400000;
 export const slot = (start,now) => Math.floor((now - start)/period);
 
@@ -77,8 +77,8 @@ export async function cycle({io, now, previous={}, verify}) {
     version:previous.version, verifiedAt:previous.verifiedAt, verifiedRun:previous.verifiedRun,
     content:{...previous.content}};
   const deep = Boolean(pages && (state.version !== version || (same && previous.mismatchSince != null) || !state.lastDeep ||
-    now-state.lastDeep >= 360*minute || Object.keys(state.content).some(id=>id!=="rates")));
-  const chapter = Boolean(pages && (deep || !state.lastChapter || now-state.lastChapter >= 30*minute));
+    now-state.lastDeep >= period || Object.keys(state.content).some(id=>id!=="rates")));
+  const chapter = Boolean(pages && (deep || !state.lastChapter || now-state.lastChapter >= period));
   let rateDiff;
   if (chapter) {
     const result = await read("verificationProbe",()=>verify(pages,deep));

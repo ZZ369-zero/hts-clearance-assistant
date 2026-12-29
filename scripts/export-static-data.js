@@ -1,3 +1,4 @@
+import { feedMinutes } from "../public/source-health.js";
 import { isDeepStrictEqual } from "node:util";
 import { needsFullCheck, sameMapping } from "./hts-refresh.js";
 import { refreshGroup } from "./sync-isolation.js";
@@ -34,47 +35,47 @@ const execFileAsync = promisify(execFile);
 const syncSourceConfig = {
   hts: {
     ids: ["htsStatus", "chapter99", "chinaTariffs301"],
-    minutes: 30
+    minutes: feedMinutes.htsStatus
   },
   policyRules: {
     ids: ["policyRules"],
-    minutes: 30
+    minutes: feedMinutes.policyRules
   },
   forcedLabor301: {
     ids: ["forcedLabor301"],
-    minutes: 30
+    minutes: feedMinutes.forcedLabor301
   },
   forcedLaborExemptions: {
     ids: ["forcedLaborExemptions"],
-    minutes: 30
+    minutes: feedMinutes.forcedLaborExemptions
   },
   section122: {
     ids: ["section122"],
-    minutes: 1440
+    minutes: feedMinutes.section122
   },
   section232: {
     ids: ["section232"],
-    minutes: 60
+    minutes: feedMinutes.section232
   },
   cotton: {
     ids: ["cotton"],
-    minutes: 1440
+    minutes: feedMinutes.cotton
   },
   adcvd: {
     ids: ["adcvdOfficial", "adcvdLocal"],
-    minutes: 360
+    minutes: feedMinutes.adcvdOfficial
   },
   epaFlags: {
     ids: ["epaFlags"],
-    minutes: 720
+    minutes: feedMinutes.epaFlags
   },
   fdaFlags: {
     ids: ["fdaFlags"],
-    minutes: 720
+    minutes: feedMinutes.fdaFlags
   },
   translations: {
     ids: ["translations"],
-    minutes: 360
+    minutes: feedMinutes.translations
   }
 };
 
@@ -1172,7 +1173,7 @@ function mergeSources(existing, selected, counts) {
           message: preserveNonOkStatus ? existingState.message || "Static snapshot needs review" : "Static snapshot updated",
           lastCheckedAt: now,
           lastSyncAt: existingState.lastSyncAt || existingDetail.fetchedAt || "",
-          nextSyncAt: new Date(Date.now() + (existingState.status === "error" ? 30 : config.minutes) * 60 * 1000).toISOString(),
+          nextSyncAt: new Date(Date.now() + (existingState.status === "error" ? feedMinutes.htsStatus : config.minutes) * 60 * 1000).toISOString(),
           detail: {
             ...existingDetail,
             count: existingDetail.count ?? countForSource(id, counts)

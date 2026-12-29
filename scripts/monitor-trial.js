@@ -2,11 +2,10 @@
 import { appendFileSync, existsSync, readFileSync,
   renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { live } from "./hts-watchdog.js";
 import { checkPublished, prepareRuntime, rates } from "./monitor-snapshot.js";
-import { cycle, due, duration, slot } from "./monitor-cycle.js";
+import { cycle, due, duration, period, slot } from "./monitor-cycle.js";
 import { report, stats } from "./monitor-report.js";
 
 const root = fileURLToPath(new URL("../",import.meta.url));
@@ -34,23 +33,6 @@ function init() {
   console.log("Read-only trial",new Date(start),new Date(start+duration));
 }
 
-function notify(event) {
-  if (process.platform !== "win32" || !(event.opened.length || event.closed.length)) return;
-  const text = [...event.opened.map(id=>id+" "+event.alerts[id]),...event.closed.map(id=>id+" 已解除")].join("，");
-  try {
-    const ps = [
-      "Add-Type -AssemblyName System.Windows.Forms",
-      "$icon = New-Object System.Windows.Forms.NotifyIcon",
-      "$icon.Icon = [System.Drawing.SystemIcons]::Information",
-      "$icon.Visible = $true",
-      "try { $icon.ShowBalloonTip(6000,'HTS Monitor',$env:HTS_MESSAGE,[System.Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Seconds 7 } finally { $icon.Dispose() }"
-    ].join("; ");
-    execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",ps],{
-      env:{...process.env,HTS_MESSAGE:text.slice(0,220)},timeout:15000,windowsHide:true,stdio:"pipe"});
-    event.notice = "requested";
-  } catch { event.notice = "unavailable"; }
-}
-
 async function run() {
   const arg = process.argv[2];
   if (process.argv.length !== 3 || !["--start","--tick","--summary"].includes(arg))
@@ -60,15 +42,17 @@ async function run() {
   const previous = read("state.json"), now = Date.now();
   if (config.gh) process.env.HTS_MONITOR_GH = config.gh;
   let state = previous;
-  if (arg === "--tick" && due(config.start,now,previous.lastSlot)) {
+  if (arg === "--tick" && due(config.start,now,previous.period === period ? previous.lastSlot : -1)) {
     const {pages,main,official,chapter,file:readFile,runs,failedSteps} = live;
     const io = {pages,main,official,chapter,file:readFile,runs,failedSteps};
     const verify = (manifest,deep)=>checkPublished({io,manifest,now,runtime,deep,
       baseline:deep ? read("baseline.json") : null});
+    // Immediately verify on migration while retaining the baseline, history and fixed end date.
+    if (previous.period !== period) previous.lastDeep = null;
     const result = await cycle({io,verify,previous,now});
     state = {...result.state,feeds:result.feeds || [],lastSlot:slot(config.start,now)};
     if (result.rateDiff) save("rate-differences.json",result.rateDiff);
-    notify(result.event);
+    state.period = period;
     appendFileSync(file("events.jsonl"),JSON.stringify(result.event)+"\n");
     save("state.json",state);
     console.log(JSON.stringify(result.event));

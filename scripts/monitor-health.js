@@ -1,9 +1,6 @@
 const minute = 60000;
-export const intervals = Object.freeze({
-  htsStatus:30, chapter99:30, chinaTariffs301:30, policyRules:30, forcedLabor301:30,
-  forcedLaborExemptions:30, section122:1440, section232:60, cotton:1440,
-  adcvdOfficial:360, adcvdLocal:360, epaFlags:720, fdaFlags:720, translations:360
-});
+import { feedMinutes as intervals, graceMinutes } from "../public/source-health.js";
+export { intervals };
 const countFields = {chapter99:"chapter99Rows",chinaTariffs301:"chinaTariffs301Rows",
   policyRules:"policyRuleRows",forcedLabor301:"forcedLabor301Rows",
   forcedLaborExemptions:"forcedLaborExemptionCodes",section122:"section122Rows",
@@ -25,10 +22,10 @@ export function inspectFeeds(m, now = Date.now()) {
     if (failed || !["ok","warning"].includes(state?.status)) reasons.push("更新未成功");
     if (![checked,synced].every(t=>Number.isFinite(t) && t <= now + minute))
       reasons.push("时间戳异常");
-    if (now - checked >= (minutes + 15) * minute) reasons.push("超出检查时限");
+    if (now - checked >= (minutes + graceMinutes) * minute) reasons.push("超出检查时限");
     if (id === "htsStatus") {
-      if (now - synced >= 390 * minute) reasons.push("全量更新超时");
-    } else if (!["section122","adcvdLocal"].includes(id) && now - synced >= (minutes + 15) * minute)
+      if (now - synced >= (minutes + graceMinutes) * minute) reasons.push("全量更新超时");
+    } else if (!["section122","adcvdLocal"].includes(id) && now - synced >= (minutes + graceMinutes) * minute)
       reasons.push("成功获取超时");
     if (state?.status === "warning") {
       if (["section122","adcvdLocal","translations"].includes(id)) notes.push(state.message || "待核");

@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-// A delayed scheduled run also collects overdue feeds. AI translations keep their separate cadence.
+// Avoid skipping a whole 12-hour window when the preceding run started late.
 export function dueScopes(manifest, now = Date.now()) {
-  const scopes = new Set(["hts", "policyRules", "forcedLabor301", "forcedLaborExemptions"]);
-  const feedIds = {section232: "section232", adcvdOfficial: "adcvd", adcvdLocal: "adcvd",
-    epaFlags: "epaFlags", fdaFlags: "fdaFlags", cotton: "cotton", section122: "section122"};
-  for (const [id, scope] of Object.entries(feedIds)) {
+  const scopes = ["hts", "policyRules", "forcedLabor301", "forcedLaborExemptions",
+    "section232", "adcvd", "epaFlags", "fdaFlags", "translations"];
+  for (const id of ["cotton","section122"]) {
     const state = manifest.sources.find(s => s.id === id)?.state;
-    const next = Date.parse(state?.nextSyncAt);
-    if (!Number.isFinite(next) || next <= now + 5 * 60000 || state.status === "error" || state.detail?.retainedPreviousRows || state.detail?.retainedPreviousRules) scopes.add(scope);
+    const last = Date.parse(state?.lastCheckedAt);
+    if (!Number.isFinite(last) || now < last || now - last >= 22 * 3600000 ||
+        state.status === "error" || state.detail?.retainedPreviousRows) scopes.push(id);
   }
-  return [...scopes];
+  return scopes;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

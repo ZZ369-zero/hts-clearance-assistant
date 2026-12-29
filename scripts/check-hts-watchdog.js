@@ -11,11 +11,11 @@ const chapter = JSON.parse(readFileSync(new URL("../public/data/chapter99.json",
 const sample = (minutes, status="ok") => {
   const m = structuredClone(base);
   m.release = release;
-  m.htsFetchedAt = ago(120);
+  m.htsFetchedAt = ago(Math.max(120,minutes));
   m.failedSources = [];
   for (const s of m.sources) Object.assign(s.state, {
     lastCheckedAt:ago(s.id==="htsStatus"?minutes:5),
-    lastSyncAt:ago(s.id==="htsStatus"?120:5),status:s.id==="htsStatus"?status:"ok"
+    lastSyncAt:ago(s.id==="htsStatus"?Math.max(120,minutes):5),status:s.id==="htsStatus"?status:"ok"
   });
   return m;
 };
@@ -23,12 +23,12 @@ const done = {event:"schedule",status:"completed",updatedAt:ago(55)};
 let dispatches = 0;
 const io = {
   file:async()=>chapter, chapter:async()=>chapter.value,
-  pages:async()=>sample(45), official:async()=>release, main:async()=>sample(45),
+  pages:async()=>sample(840), official:async()=>release, main:async()=>sample(840),
   runs:async()=>[done], dispatch:async()=>{dispatches++;return "test";}
 };
 const act = overrides => checkOnce({now,dispatch:true,io:{...io,...overrides}}).then(x=>x.action);
 assert.equal((await checkOnce({now,io})).action,"preview");
-assert.equal(await act({pages:async()=>sample(44)}),"ok");
+assert.equal(await act({pages:async()=>sample(839)}),"ok");
 assert.equal(await act({main:async()=>sample(8)}),"hold");
 for (const run of [{...done,status:"queued"},{...done,status:"in_progress"},{...done,updatedAt:ago(4)},
     {...done,event:"workflow_dispatch",updatedAt:ago(25)}])
@@ -64,7 +64,7 @@ for (const id of Object.keys(intervals)) {
   const state=m.sources.find(s=>s.id===id).state;
   const alert=()=>inspectFeeds(m,now).find(s=>s.id===id).level==="alert";
   state.status="error";assert(alert(),id);
-  state.status="ok";state.lastCheckedAt=ago(intervals[id]+16);assert(alert(),id);
+  state.status="ok";state.lastCheckedAt=ago(intervals[id]+120);assert(alert(),id);
   state.lastCheckedAt=ago(5);m.integrity[id].invalid=1;assert(alert(),id);
   m.integrity[id].invalid=0;state.detail.count=0;assert(alert(),id);
   m.sources=m.sources.filter(s=>s.id!==id);assert(alert(),id);

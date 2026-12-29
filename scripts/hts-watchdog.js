@@ -116,7 +116,7 @@ async function main() {
       console.error(new Date().toISOString(),error.message);
       retryAfter = Date.now() + 10 * minute;
     }
-    if (watch) await delay(5 * minute);
+    if (watch) await delay(24 * 60 * minute);
   } while (watch);
 }
 

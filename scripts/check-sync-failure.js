@@ -46,7 +46,7 @@ try {
   assert(!sameMapping(map,{...map,byHts:{1:["3"]}}));
   assert(!sameMapping(map,{...map,retainedPreviousRows:true}));
   const freshness = {lastCheckedAt:fixture.htsFetchedAt,lastSyncAt:fixture.htsFetchedAt};
-  for (const [minutes,level] of [[30,"ok"],[45,"warning"],[90,"error"]]) {
+  for (const [minutes,level] of [[45,"ok"],[720,"ok"],[839,"ok"],[840,"warning"],[1439,"warning"],[1440,"error"]]) {
     assert.equal(htsFreshness(freshness,time+minutes*60000).level,level);
   }
   assert.equal(htsFreshness({...freshness,status:"error"},time).level,"error");
@@ -61,6 +61,7 @@ try {
   for (const id of ["htsStatus","chapter99","chinaTariffs301"]) {
     const s = after.sources.find(x=>x.id === id);
     assert.equal(sourceHealth(s).issue,"更新失败");
+    assert.equal(s.intervalMinutes,720);
     assert.equal(s.state.lastSyncAt,before.sources.find(x=>x.id===id).state.lastSyncAt);
   }
   assert.equal(after.sources.find(s=>s.id==="translations").state.lastCheckedAt,after.generatedAt);

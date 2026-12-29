@@ -3,13 +3,22 @@ import { readFileSync } from "node:fs";
 import { chapterIssues, intervals } from "./monitor-health.js";
 import { changes, rates, verifySnapshot } from "./monitor-snapshot.js";
 import { cycle, duration, period, due } from "./monitor-cycle.js";
+import { dueScopes } from "./due-sources.js";
 import { stats, report } from "./monitor-report.js";
 
 const read = n=>JSON.parse(readFileSync(new URL("../public/data/"+n+".json",import.meta.url)));
 const m = read("manifest"), start = Date.parse(m.generatedAt);
 const at = n=>new Date(start - n*60000).toISOString();
 assert.deepEqual(m.sources.map(s=>s.id).sort(),Object.keys(intervals).sort());
-assert.deepEqual(Object.fromEntries(m.sources.map(s=>[s.id,s.intervalMinutes])),intervals);
+assert.equal(period,86400000);
+const schedule = readFileSync(new URL("../.github/workflows/static-pages.yml",import.meta.url),"utf8");
+const review = readFileSync(new URL("../.github/workflows/monitor-pages.yml",import.meta.url),"utf8");
+assert.deepEqual(schedule.match(/- cron: .*/g),['- cron: "17 0,12 * * *"']);
+assert.deepEqual(review.match(/- cron: .*/g),['- cron: "47 6 * * *"']);
+assert.match(review,/workflow_run:/);
+assert.ok(Object.values(intervals).every(v=>v===720 || v===1440));
+assert.equal(intervals.section122,1440);
+assert.equal(intervals.cotton,1440);
 for (const source of m.sources) {
   Object.assign(source.state,{lastCheckedAt:at(1),lastSyncAt:at(1),status:"ok"});
   for (const key of ["retainedPreviousRules","retainedPreviousRows","retainedPreviousEntries"])
@@ -17,6 +26,9 @@ for (const source of m.sources) {
 }
 m.htsFetchedAt = at(1);
 m.failedSources = [];
+const baseScopes = ["hts","policyRules","forcedLabor301","forcedLaborExemptions","section232","adcvd","epaFlags","fdaFlags","translations"];
+assert.deepEqual(dueScopes(m,start+period/2),baseScopes);
+assert.deepEqual(dueScopes(m,start+period),[...baseScopes,"cotton","section122"]);
 const chapter = read("chapter99"), copy = read("chapters/99");
 const changed = structuredClone(copy);
 changed.value[7].general = "test";
@@ -32,14 +44,15 @@ assert.ok(verifySnapshot({...m,counts:{...m.counts,adcvdRows:0}},read,start).som
 const completed = {databaseId:100,status:"completed",createdAt:at(12),updatedAt:at(10),conclusion:"success"};
 const io = {pages:async()=>m,main:async()=>structuredClone(m),official:async()=>m.release,
   runs:async()=>[completed],dispatch:()=>assert.fail("trial wrote to workflow")};
-const test = (extra={},previous={},n=0,problems={})=>cycle({now:start+n*period,io:{...io,...extra},
+const test = (extra={},previous={},n=0,problems={})=>cycle({now:start+n*5*60000,io:{...io,...extra},
   previous,verify:async()=>({problems})});
 const first = await test();
 assert.deepEqual(first.state.alerts,{});
 assert.equal(first.state.verifiedRun,100);
 assert.equal(first.event.deep,true);
 assert.equal((await test({},first.state,1)).event.chapter,false);
-assert.equal((await test({},first.state,6)).event.chapter,true);
+assert.equal((await test({},first.state,6)).event.chapter,false);
+assert.equal((await test({},first.state,288)).event.deep,true);
 const issue = await test({runs:async()=>[{...completed,databaseId:101}]},first.state,1,{chapterContent:"bad"});
 assert.equal(issue.event.deep,true);
 assert.deepEqual(issue.event.opened,["chapterContent"]);
@@ -66,10 +79,13 @@ assert.equal(due(start,start),true);
 assert.equal(due(start,start+1,0),false);
 assert.equal(due(start,start+duration-1),true);
 assert.equal(due(start,start+duration),false);
-const events = [first.event,issue.event,fixed.event];
-const reviews = {falsePositive:[issue.event.now+"/chapterContent"],missed:["test"]};
+assert.equal(due(start,start+period-1,0),false);
+assert.equal(due(start,start+period,0),true);
+assert.equal(stats(start,start+period/2,[first.event,issue.event],{}).completed,1);
+const events = [first.event,issue.event,fixed.event].map((e,i)=>({...e,now:start+[0,1,3][i]*period}));
+const reviews = {falsePositive:[events[1].now+"/chapterContent"],missed:["test"]};
 assert.deepEqual(stats(start,start+period*3,events,reviews),{planned:4,completed:3,missing:1,read:3,
   incidents:1,falsePositive:1,confirmed:0,missed:1});
-assert.equal(stats(start,start+duration+1,[],{}).planned,2016);
+assert.equal(stats(start,start+duration+1,[],{}).planned,7);
 assert.doesNotMatch(report({start},{alerts:{test:"<script>"}},events,reviews,start),/<script>/);
 console.log("Passed read-only trial, data drift, file copies, deployment, recovery and seven-day boundary tests.");

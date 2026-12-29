@@ -30,7 +30,7 @@ const batchSize = Math.min(40, positiveInteger(process.env.TRANSLATION_BATCH_SIZ
 const qualityCycles = Math.min(3, positiveInteger(process.env.TRANSLATION_QUALITY_CYCLES, 2));
 const requestRetries = Math.min(4, positiveInteger(process.env.COPILOT_REQUEST_RETRIES, 3));
 const maxAiCredits = Math.max(30, positiveInteger(process.env.COPILOT_MAX_AI_CREDITS, 30));
-const translationRunsPerDay = positiveInteger(process.env.TRANSLATION_RUNS_PER_DAY, 4);
+const translationRunsPerDay = positiveInteger(process.env.TRANSLATION_RUNS_PER_DAY, 2);
 const singleItemFallbackLimit = Math.min(5, positiveInteger(process.env.COPILOT_SINGLE_ITEM_FALLBACK_LIMIT, 0));
 const requestTimeoutMs = Math.max(30000, positiveInteger(process.env.COPILOT_REQUEST_TIMEOUT_MS, 240000));
 const now = new Date().toISOString();
@@ -261,7 +261,7 @@ if (translationSource) {
         : `${accepted} 条自动校准完成`,
     lastSyncAt: now,
     lastCheckedAt: now,
-    nextSyncAt: new Date(Date.parse(now) + (translationSource.intervalMinutes || 360) * 60000).toISOString(),
+    nextSyncAt: new Date(Date.parse(now) + (translationSource.intervalMinutes || 720) * 60000).toISOString(),
     detail: {
       ...updatedCache.coverage,
       count: Object.keys(sortedValues).length,

@@ -26,13 +26,13 @@ export function report(config,state,events,reviews,now) {
   const t = stats(start,now,events,reviews), last = events.at(-1);
   const alerts = Object.entries(state.alerts||{});
   const title = finished ? "试运行结束" : alerts.length ? "发现异常" : !last ? "等待首检" : last.waiting ? "等待发布核对" : "监测中";
-  const blocks = [["已执行 / 应执行", t.completed+" / "+t.planned],["未执行时段",t.missing],
-    ["读取完整",t.read],["新增异常事件",t.incidents],["当前报警",alerts.length]];
+  const blocks = [["已覆盖日 / 计划日", t.completed+" / "+t.planned],["未覆盖日",t.missing],
+    ["成功读取次数",t.read],["新增异常事件",t.incidents],["当前报警",alerts.length]];
   const history = events.filter(e=>e.opened.length||e.closed.length).slice(-40).reverse();
   return '<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    (finished ? "" : '<meta http-equiv="refresh" content="300">') +
+    (finished ? "" : '<meta http-equiv="refresh" content="86400">') +
     '<title>HTS 独立监测 · 七天试运行</title><style>body{font:15px/1.6 system-ui,"Microsoft YaHei";max-width:1080px;margin:36px auto;padding:0 16px;background:#f3f7fa;color:#173550}h1{font-size:26px}h2{font-size:18px;margin-top:26px}section{display:flex;flex-wrap:wrap;gap:10px}article,table{background:white;border-radius:10px}article{padding:12px 18px;flex:auto}b{display:block;font-size:23px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #e2ebf1;text-align:left}th{background:#e2eaf4}p,small{color:#49657d}div{overflow:auto}aside{padding:12px;background:#fdebe5;margin:6px 0;overflow-wrap:anywhere}.alert,aside{color:#ac3523}.ok{color:#087459}.review{color:#995500}li{overflow-wrap:anywhere}</style>' +
-    '<small>本地只读 · 北京时间 · 每 5 分钟一次</small><h1>HTS 独立监测　'+title+'</h1><p>'+
+    '<small>本地只读 · 北京时间 · 每天静默复查一次</small><h1>HTS 独立监测　'+title+'</h1><p>'+
     time(start)+' 至 '+time(start+duration)+'　最近检查 '+time(last?.now)+'</p><section>'+
     blocks.map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join("")+'</section>'+
     alerts.map(([id,text])=>'<aside>'+esc(id)+'　'+esc(text)+'</aside>').join("")+
@@ -48,5 +48,5 @@ export function report(config,state,events,reviews,now) {
     '。未经独立复核，不能推定误报或漏报为零。缺测时段不作正常计算。</p>'+
     '<h2>最近异常与恢复</h2><ol>'+history.map(e=>'<li>'+time(e.now)+'　'+esc([
       ...e.opened.map(k=>e.now+"/"+k+" "+e.alerts[k]),...e.closed.map(k=>k+" 已解除")].join(" · "))+'</li>').join("")+
-    '</ol><p>完整记录保存在 events.jsonl。数据检测覆盖发布清单与抽取文件，未逐项作法律认定。</p></html>';
+    '</ol><p>按试运行起点每 24 小时计一个复查日，切换前的历史检查仍计入读取次数。完整记录保存在 events.jsonl。数据检测覆盖发布清单与抽取文件，未逐项作法律认定。</p></html>';
 }

@@ -16,7 +16,7 @@ const manifest = read("manifest");
 const integrity = inspectSources(manifest);
 const late = dueScopes(manifest, Date.parse(manifest.generatedAt) + 48 * 3600000);
 for (const key of ["hts","policyRules","section232","adcvd","epaFlags","fdaFlags","section122","cotton"]) assert.ok(late.includes(key));
-assert.ok(!late.includes("translations"));
+assert.equal(late.filter(scope=>scope==="translations").length,1,"Scheduled refresh must include exactly one translation batch");
 for (const source of manifest.sources) {
   const check = integrity[source.id];
   assert.ok(check, "Missing validation for " + source.id);

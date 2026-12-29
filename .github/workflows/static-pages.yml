@@ -57,10 +57,8 @@ on:
         default: "0"
         type: string
   schedule:
-    # Check tariff feeds twice per hour. Include other feeds when due.
-    - cron: "7,37 * * * *"
-    # Chinese description cache: four times per day until full coverage, then incremental.
-    - cron: "47 */6 * * *"
+    # 08:17 and 20:17 Asia/Shanghai. Translation work shares these runs.
+    - cron: "17 0,12 * * *"
 
 permissions:
   contents: write
@@ -107,11 +105,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             scope="${{ inputs.scope }}"
           elif [ "${{ github.event_name }}" = "schedule" ]; then
-            case "${{ github.event.schedule }}" in
-              "7,37 * * * *") scope="$(node scripts/due-sources.js)" ;;
-              "47 */6 * * *") scope="translations" ;;
-              *) scope="all" ;;
-            esac
+            scope="$(node scripts/due-sources.js)"
           else
             scope="all"
           fi
@@ -120,9 +114,7 @@ jobs:
 
       - name: Export static data
         run: |
-          options=()
-          if [ "${{ github.event_name }}" = "schedule" ]; then options+=(--check-release); fi
-          node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}" "${options[@]}" || {
+          node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}" || {
             echo "::warning::Static export failed. Restoring the checked-out data before one retry."
             git restore --source=HEAD --worktree -- public/data
             sleep 15
@@ -142,11 +134,19 @@ jobs:
           }
           JS
 
+      - name: Save the scheduled snapshot before optional translation
+        if: github.event_name == 'schedule'
+        run: cp public/data/{manifest,translations}.json "$RUNNER_TEMP/"
+
       - name: Install GitHub Copilot CLI
+        id: install-translator
+        continue-on-error: ${{ github.event_name == 'schedule' }}
         if: github.event_name != 'push' && (contains(steps.scope.outputs.scope, 'translations') || steps.scope.outputs.scope == 'all')
         run: npm install -g @github/copilot@1.0.78 --no-audit --no-fund
 
       - name: Generate and validate Chinese descriptions
+        id: translate
+        continue-on-error: ${{ github.event_name == 'schedule' }}
         if: github.event_name != 'push' && (contains(steps.scope.outputs.scope, 'translations') || steps.scope.outputs.scope == 'all')
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -156,7 +156,7 @@ jobs:
           TRANSLATION_BATCH_LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.translation_limit || '600' }}
           TRANSLATION_BATCH_SIZE: "40"
           TRANSLATION_CHUNK_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.translation_chunk_size || '60' }}
-          TRANSLATION_RUNS_PER_DAY: "4"
+          TRANSLATION_RUNS_PER_DAY: "2"
           TRANSLATION_QUALITY_CYCLES: "2"
           COPILOT_REQUEST_RETRIES: "3"
           AUTO_CONTINUE_TRANSLATIONS: ${{ github.event_name == 'workflow_dispatch' && inputs.auto_continue || 'false' }}
@@ -207,6 +207,8 @@ jobs:
             # Save retry counts even when every candidate needed more work.
             npm run check:descriptions
 
+            # Scheduled exports publish the entire validated snapshot in one commit.
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then break; fi
             git add public/data/manifest.json public/data/translations.json
             if git diff --cached --quiet; then
               echo "No translation cache changes to commit."
@@ -239,6 +241,7 @@ jobs:
             processed=$((processed + current))
           done
 
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then exit 0; fi
           final_stats="$(node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('public/data/manifest.json','utf8')); const s=(m.sources||[]).find(x=>x.id==='translations')?.state?.detail||{}; console.log([s.acceptedThisRun||0,s.pendingCalibration||0].join(','));")"
           IFS=',' read -r final_accepted final_pending <<< "$final_stats"
           if [ "$AUTO_CONTINUE_TRANSLATIONS" = "true" ] && [ "$final_pending" != "0" ] && [ "$run_accepted_total" != "0" ] && [ "$run_deferred_total" = "0" ]; then
@@ -252,7 +255,7 @@ jobs:
               -f review_model="${COPILOT_REVIEW_MODEL:-copilot-default}" \
               -f auto_continue=true \
               -f provider_retry_count=0
-          elif { [ "$AUTO_CONTINUE_TRANSLATIONS" = "true" ] || [ "${{ github.event_name }}" = "schedule" ] || [[ "$PROVIDER_RETRY_COUNT" =~ ^[1-9][0-9]*$ ]]; } && [ "$final_pending" != "0" ] && [ "$run_deferred_total" != "0" ]; then
+          elif { [ "$AUTO_CONTINUE_TRANSLATIONS" = "true" ] || [[ "$PROVIDER_RETRY_COUNT" =~ ^[1-9][0-9]*$ ]]; } && [ "$final_pending" != "0" ] && [ "$run_deferred_total" != "0" ]; then
             retry_count="${PROVIDER_RETRY_COUNT:-0}"
             retry_limit="${PROVIDER_RETRY_LIMIT:-12}"
             retry_delay="${PROVIDER_RETRY_DELAY_SECONDS:-600}"
@@ -277,13 +280,11 @@ jobs:
             fi
           fi
 
-      - name: Catch up overdue feeds after scheduled translation checkpoints
-        if: github.event_name == 'schedule' && steps.scope.outputs.scope == 'translations'
-        shell: bash
+      - name: Retain validated translations if provider is unavailable
+        if: github.event_name == 'schedule' && (steps.install-translator.outcome == 'failure' || steps.translate.outcome == 'failure')
         run: |
-          if node -e 'let m=require("./public/data/manifest.json");process.exit(m.sources.some(s=>s.id!=="translations" && Date.parse(s.state.nextSyncAt)<=Date.now())?0:1)'; then
-            node scripts/export-static-data.js --scope "$(node scripts/due-sources.js)" --check-release
-          fi
+          cp "$RUNNER_TEMP"/{manifest,translations}.json public/data/
+          echo "::warning::Translation provider unavailable. Keeping exported cache until next scheduled update."
 
       - name: Run description translation checks
         run: npm run check:descriptions

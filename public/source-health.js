@@ -1,3 +1,11 @@
+// Published data is refreshed twice daily, with a two-hour scheduling allowance.
+export const feedMinutes = Object.freeze({
+  htsStatus:720, chapter99:720, chinaTariffs301:720, policyRules:720, forcedLabor301:720,
+  forcedLaborExemptions:720, section122:1440, section232:720, cotton:1440,
+  adcvdOfficial:720, adcvdLocal:720, epaFlags:720, fdaFlags:720, translations:720
+});
+export const graceMinutes = 120;
+
 // Checks may be more recent than the last complete download. Never infer a
 // successful check from a translation job or a failed refresh attempt.
 export function htsFreshness(state, now = Date.now()) {
@@ -8,8 +16,9 @@ export function htsFreshness(state, now = Date.now()) {
     return {level:"warning", text:"税表检查时间待核"};
   const age = Math.max(0,Math.floor((now - checked) / 60000));
   const since = age < 60 ? age + " 分钟" : Math.floor(age / 60) + " 小时 " + age % 60 + " 分钟";
-  const level = age >= 90 || now - full >= 7*3600000 ? "error" :
-    age >= 45 || now - full >= 6.5*3600000 ? "warning" : "ok";
+  const oldest = Math.max(age,(now - full) / 60000);
+  const level = oldest >= 1440 ? "error" :
+    oldest >= feedMinutes.htsStatus + graceMinutes ? "warning" : "ok";
   const mode = state.detail?.checkMode === "unchanged" ? "版本未变" : "全量更新";
   const hint = level === "error" ? "长时间未更新，请核对 USITC" : level === "warning" ? "已延迟" : mode;
   return {level, text:"HTS " + since + "前检查 · " + hint};
@@ -33,7 +42,7 @@ export function sourceHealth(source, now = Date.now()) {
   if (source.checkFailed) notes.push("最近一次官方比对失败");
   const retained = detail.retainedPreviousRows || detail.retainedPreviousEntries || detail.retainedPreviousRules;
   const status = state.status || "pending";
-  const grace = ["htsStatus","chapter99","chinaTariffs301"].includes(id) ? 15 * 60000 : 0;
+  const grace = source.intervalMinutes === feedMinutes[id] && feedMinutes[id] ? graceMinutes * 60000 : 0;
   const expired = Date.parse(state.nextSyncAt) + grace < now;
   if (status === "error" || status === "warning") notes.push(state.message || "来源需复核");
   if (retained) notes.push("本次沿用上次可用数据");
