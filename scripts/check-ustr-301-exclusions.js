@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { applyChapter99ExclusionRules, normalizeUstrEntryDate } from "../public/ustr-301-exclusion-engine.js";
+import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period } from "../public/ustr-301-exclusion-engine.js";
 
 const chapter99 = JSON.parse(await readFile(new URL("../public/data/chapter99.json", import.meta.url), "utf8"));
 const rowsByCode = new Map(chapter99.value.filter((row) => ["9903.88.01", "9903.88.03", "9903.88.69"].includes(row.htsno)).map((row) => [row.htsno, row]));
@@ -60,6 +60,22 @@ const assertSprayerNotExcluded = (result, label) => {
   assert.equal(baseRule(result).autoApply, true, label);
   assert.equal(total(result), 50, label);
 };
+
+const heading = rowsByCode.get("9903.88.69");
+assert.deepEqual(chapter99Period(heading), {from:"2024-06-15",through:"2027-01-09",agrees:true});
+assert.equal(chapter99Period({...heading,htsno:"9903.88.03"}),null);
+assert.equal(chapter99Period({...heading,descriptionEn:heading.descriptionEn+" "+heading.descriptionEn}),null);
+assert.equal(chapter99Period({...heading,descriptionEn:heading.descriptionEn.replace("June 15","June 16")}),null);
+for (const date of ["January 10, 2027", "January 8, 2027", "February 30, 2027", "unavailable"]) {
+  const description = heading.descriptionEn.replace("January 9, 2027",date);
+  for (const row of [{...heading,description},{...heading,description,descriptionEn:description}]) {
+    const changed = new Map(rowsByCode).set(heading.htsno,row);
+    const blocked = apply({},subject,changed);
+    assertNotExcluded(blocked,date);
+    assert.equal(baseRule(blocked).exemptionStatus,"期限待核");
+    assertSprayerNotExcluded(applySprayer({},sprayerPart,changed),date);
+  }
+}
 
 const result = apply();
 assertExcluded(result, "The explicitly listed statistical code qualifies");

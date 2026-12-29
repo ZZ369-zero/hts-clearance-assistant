@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chapterIssues, intervals } from "./monitor-health.js";
+import { chapter99Period } from "../public/ustr-301-exclusion-engine.js";
 import { inspectSources } from "./source-integrity.js";
 
 export function prepareRuntime(runtime) {
@@ -70,13 +71,22 @@ export function verifySnapshot(m, read, now) {
     if (!count || m.counts[key] !== count) problems.push(key + " 与发布清单不符");
   const ita = read("ita-cases");
   if (!ita.cases.length || ita.cases.length + (ita.withoutHts?.length || 0) !== ita.candidateCount ||
-      ita.cases.some(c=>c.retained)) problems.push("ITA 案件抓取不完整或有旧记录");
+      [...ita.cases,...(ita.withoutHts || [])].some(c=>c.retained)) problems.push("ITA 案件抓取不完整或有旧记录");
   const review = read("source-review");
   for (const id of ["adcvd","section122","epaFlags","fdaFlags"]) {
     const item = review.checks?.[id];
     if (!Number.isFinite(Date.parse(item?.checkedAt)) || item.failedAt && !(Date.parse(item.failedAt) < Date.parse(item.checkedAt)))
       problems.push(id + " 官方核对记录异常");
   }
+  const livePeriod = chapter99Period(read("chapter99").value.find(r=>r.htsno==="9903.88.69"));
+  if (!livePeriod?.agrees || !review.chapter99PeriodAgrees || livePeriod.from!==review.chapter99From ||
+      livePeriod.through!==review.chapter99Through || livePeriod.through!==review.verified301Through)
+    problems.push("9903.88.69 第 99 章原文与核实期限不一致");
+  const ustr = review.checks?.ustr301;
+  const checked = Date.parse(ustr?.checkedAt);
+  if (ustr?.failedAt || !Number.isFinite(checked) || now - checked > 14*3600000)
+    problems.push("USTR 后续公告筛查失败或已过期");
+  if (ustr?.notices?.length) problems.push("USTR 有新排除候选公告待核");
   for (const key of ["chapter99Through","verified301Through"]) {
     const end = Date.parse(review[key] + "T23:59:59-05:00");
     if (!Number.isFinite(end) || end - now < 7*86400000) problems.push(key + " 核验期限临近或已过，请复查 " + review[key]);
@@ -124,7 +134,7 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
       writeFileSync(join(runtime,"public","data",name+".json"),JSON.stringify(data));
     for (const script of ["policy-sentinel-check","check-ustr-301-ui"]) {
       try {
-        await run(process.execPath,[join(runtime,"scripts",script+".js")],
+        await run(process.execPath,[join("scripts",script+".js")],
           {timeout:40000,windowsHide:true,maxBuffer:4*1024*1024,cwd:runtime});
       } catch (e) {
         problems[script] = "线上数据回放失败 " + (e.stderr || e.message).slice(0,320);

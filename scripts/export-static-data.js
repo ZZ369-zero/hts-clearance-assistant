@@ -236,7 +236,8 @@ async function main() {
         }
       }
     }
-    if (selected.some(name => name !== "translations")) await updateReview(selected, previousPolicies);
+    if (selected.some(name => name !== "translations")) await updateReview(selected, previousPolicies, false,
+      manifest.sources.find(s=>s.id==="htsStatus")?.state.status === "ok");
     manifest.failedSources = manifest.sources.filter(s => s.state.status === "error").map(s => s.id);
     manifest.generatedAt = now;
     manifest.staticMode = true;

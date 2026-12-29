@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildClassificationCandidates } from "../public/description-helper.js";
-import { sourceHealth } from "../public/source-health.js";
+import { sourceHealth, pendingCodes } from "../public/source-health.js";
 import { mpfSchedule, easternDay } from "../public/fee-schedule.js";
 
 import { diffKeys, policyKeys } from "./official-review.js";
@@ -21,7 +21,8 @@ for (const source of manifest.sources) {
   const check = integrity[source.id];
   assert.ok(check, "Missing validation for " + source.id);
   assert.equal(check.invalid, 0, source.id + " contains invalid data");
-  if (check.unmatched.length) console.warn("::warning::" + source.id + " HTS review: " + check.unmatched.join(", "));
+  const pending = pendingCodes(check);
+  if (pending.length) console.warn("::warning::" + source.id + " HTS review: " + pending.join(", "));
   source.audit = check;
 }
 const stats = manifest.counts;
@@ -77,6 +78,10 @@ assert.equal(review.checks.section122.count, Object.keys(annex.rows).length);
 assert.equal(new Set(ita.cases.map(r => r.case)).size, ita.cases.length);
 assert(ita.cases.length > 0 && ita.candidateCount >= ita.cases.length);
 for (const record of ita.cases) {
+  if (record.unparsedNumbers) {
+    assert.equal(record.unparsedNumbers.length,record.unparsed);
+    assert.ok(record.unparsedNumbers.every(s=>typeof s==="string" && s.length<=64));
+  }
   assert.match(record.case, /^[AC]-570-\d{3}$/);
   assert(record.codes.length || record.prefixes?.length);
   assert((record.prefixes || []).every(code => /^\d{8}$/.test(code)));
@@ -96,7 +101,8 @@ const policy = await policyKeys(["hts", "section232", "forcedLaborExemptions"]);
 for (const rows of Object.values(policy)) assert(rows.length && !rows.some(value => /undefined|\[object/.test(value)));
 assert.deepEqual(diffKeys(["a", "a", "b"], ["a", "c"]), {added:["c"], removed:["b"]});
 assert.equal(review.verified301Through, VALID_TO);
-if (review.chapter99Through !== VALID_TO) console.warn("::warning::Chapter 99 differs from the verified exclusion deadline.");
+if (review.checks.ustr301?.notices?.length) console.warn("::warning::New USTR exclusion notice to review.");
+if (!review.chapter99PeriodAgrees || review.chapter99Through !== VALID_TO) console.warn("::warning::Chapter 99 differs from the verified exclusion deadline.");
 if (Date.parse(VALID_TO) - Date.parse(easternDay()) <= 30 * 86400000) {
   console.warn("::warning::Review USTR 9903.88.69 exclusion deadline " + VALID_TO);
 }

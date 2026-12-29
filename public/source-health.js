@@ -24,6 +24,11 @@ export function htsFreshness(state, now = Date.now()) {
   return {level, text:"HTS " + since + "前检查 · " + hint};
 }
 
+export function pendingCodes(audit) {
+  const aligned = new Set((audit?.review || []).filter(r=>r.independent).map(r=>r.code));
+  return (audit?.unmatched || []).filter(code=>!aligned.has(code));
+}
+
 // Inspect what was published, separately from whether the last job completed.
 export function sourceHealth(source, now = Date.now()) {
   const { id, state = {} } = source;
@@ -32,7 +37,8 @@ export function sourceHealth(source, now = Date.now()) {
   const audit = source.audit || {};
   if (audit.warning) notes.push(audit.warning);
   if (audit.invalid) notes.push(audit.invalid + " 项数据校验失败");
-  if (audit.unmatched?.length) notes.push(audit.unmatched.length + " 个编码未直接对应当前 HTS");
+  const pending = pendingCodes(audit);
+  if (pending.length) notes.push(pending.length + " 个编码仍需核对");
   if (detail.count === 0) notes.push("数据为空");
   if (state.nextSyncAt && !Number.isFinite(Date.parse(state.nextSyncAt))) notes.push("下次检查日期无效");
   if (detail.datasetDates && Object.values(detail.datasetDates).some(value => !Number.isFinite(Date.parse(value)))) notes.push("源表日期缺失或无效");
@@ -40,6 +46,7 @@ export function sourceHealth(source, now = Date.now()) {
   const ended = Number.isFinite(end) && end <= now;
   if (ended) notes.push("原措施已截止，仅供历史复核");
   if (source.checkFailed) notes.push("最近一次官方比对失败");
+  if (source.reviewIssue) notes.push(source.reviewIssue);
   const retained = detail.retainedPreviousRows || detail.retainedPreviousEntries || detail.retainedPreviousRules;
   const status = state.status || "pending";
   const grace = source.intervalMinutes === feedMinutes[id] && feedMinutes[id] ? graceMinutes * 60000 : 0;
@@ -60,11 +67,11 @@ export function sourceHealth(source, now = Date.now()) {
   if (status === "ok" && detail.count != null && !version) notes.push("未提供版本日期");
   const issue = status === "error" ? "更新失败" : audit.invalid || detail.count === 0 ? "数据异常" :
     ended ? "已截止" : retained ? "沿用旧版" : source.checkFailed ? "官方比对失败" :
-    expired && status !== "running" ? "检查超时" :
+    expired && status !== "running" ? "检查超时" : source.reviewIssue ? source.reviewIssue :
     audit.differences?.length ? "规则差异" :
     id === "translations" && (detail.failedThisRun || detail.pendingDescriptions) ? "译文待补" :
     id === "policyRules" && audit.warning ? (audit.notices?.length ? "公告待核" : "来源待核") :
-    audit.unmatched?.length ? (audit.review?.every(r => r.transfer) ? "换号待核" : "编码待核") :
+    pending.length ? (audit.review?.length && audit.review.every(r => r.transfer) ? "换号待核" : "编码待核") :
     id === "adcvdOfficial" && audit.warning ? "案件待核" :
     ["epaFlags","fdaFlags"].includes(id) && audit.warning ? "第三方数据" : "";
   return {

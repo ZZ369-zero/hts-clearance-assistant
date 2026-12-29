@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { VALID_TO } from "../public/ustr-301-exclusion-engine.js";
+import { VALID_TO, chapter99Period } from "../public/ustr-301-exclusion-engine.js";
 
 const dir = new URL("../public/data/", import.meta.url);
 const read = async file => JSON.parse(await readFile(new URL(file + ".json", dir), "utf8"));
@@ -69,7 +69,38 @@ export async function policyKeys(selected) {
   return result;
 }
 
-export async function updateReview(selected, before = {}, useExisting = false) {
+export function exclusionBulletins(data) {
+  if (!Number.isInteger(data?.count) || !Array.isArray(data.results) ||
+      data.results.some(d=>!d?.document_number || !d.title || !d.publication_date || !d.html_url) ||
+      new Set(data.results.map(d=>d.document_number)).size !== data.count ||
+      !data.results.some(d=>d.document_number==="2026-22925")) throw Error("Incomplete USTR notice history");
+  return data.results.filter(doc=>doc.document_number!=="2026-22925" &&
+    /china|9903\.88\.69|20\s*\(vvv\)/i.test([doc.title,doc.abstract].join(" ")) &&
+    /exclusion|extend|9903\.88\.69|20\s*\(vvv\)/i.test([doc.title,doc.abstract].join(" ")))
+    .map(doc=>({date:doc.publication_date,title:doc.title,url:doc.html_url}));
+}
+
+async function review301() {
+  const params = new URLSearchParams({"conditions[agencies][]":"trade-representative-office-of-united-states",
+    "conditions[publication_date][gte]":"2026-11-10", per_page:"100",order:"newest"});
+  const result = {results:[]};
+  for (let page=1;page<=10;page++) {
+    params.set("page",String(page));
+    const res = await fetch("https://www.federalregister.gov/api/v1/documents.json?"+params,{signal:AbortSignal.timeout(15000)});
+    if (!res.ok) throw Error("USTR notices returned "+res.status);
+    const body = await res.json();
+    if (!Number.isInteger(body.count) || !Array.isArray(body.results)) throw Error("Invalid bulletin response");
+    result.count = body.count;
+    result.results.push(...body.results);
+    if (result.results.length>=result.count || !body.results.length) break;
+  }
+  const notices = exclusionBulletins(result);
+  return {url:"https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22925.htm",
+    notices,count:result.count,text:"从 2026-11-10 起按标题及摘要筛查 USTR 公告 "+result.count+
+      " 条，除已核实的延期通知外有 "+notices.length+" 条候选。新公告须复核，不自动延长排除期限。"};
+}
+
+export async function updateReview(selected, before = {}, useExisting = false, htsUpdated = true) {
   const review = await read("source-review").catch(e => { if (e.code !== "ENOENT") throw e; return { checks: {}, changes: [] }; });
   const now = new Date().toISOString();
   async function check(key, task) {
@@ -82,6 +113,7 @@ export async function updateReview(selected, before = {}, useExisting = false) {
       review.checks[key] = { ...prior, failedAt: now };
     }
   }
+  if (selected.includes("hts") && htsUpdated) await check("ustr301", review301);
   if (selected.includes("adcvd")) await check("adcvd", async () => {
     const data = useExisting ? await read("ita-cases") : await python("collect-ita-cases.py");
     if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !(r.codes?.length || r.prefixes?.length))) throw Error("invalid ITA cases");
@@ -91,7 +123,7 @@ export async function updateReview(selected, before = {}, useExisting = false) {
     const searchable = new Set((await read("hts-search-index")).value.map(row => row.htsno.replace(/\D/g, "")));
     const pairs = data.cases.flatMap(row => row.codes);
     const matched = pairs.filter(code => searchable.has(code)).length;
-    const retained = data.cases.filter(row => row.retained).length;
+    const retained = [...data.cases,...(data.withoutHts || [])].filter(row => row.retained).length;
     return { checkedAt: data.checkedAt, url: "https://access.trade.gov/adcvd", partial: true, count: data.cases.length,
       text: "ITA 列有税号 " + data.cases.length + " 个案号（其中仅八位子目 " + data.cases.filter(r=>!r.codes.length).length +
         " 个，基础库以外 " + newCases + " 个），另有 " + (data.withoutHts || []).length + " 个案件页未列税号。候选 " +
@@ -159,9 +191,10 @@ export async function updateReview(selected, before = {}, useExisting = false) {
   review.changes = review.changes.slice(0, 20);
   review.verified301Through = VALID_TO;
   const row = (await read("chapter99")).value.find(r => r.htsno === "9903.88.69");
-  const date = (row?.descriptionEn || row?.description || "").match(/through ([A-Za-z]+ \d{1,2}, \d{4})/i)?.[1];
-  review.chapter99Through = date && Number.isFinite(Date.parse(date + " UTC"))
-    ? new Date(date + " UTC").toISOString().slice(0, 10) : null;
+  const period = chapter99Period(row);
+  review.chapter99Through = period?.through || null;
+  review.chapter99From = period?.from || null;
+  review.chapter99PeriodAgrees = Boolean(period?.agrees);
   await write("source-review", review);
 }
 

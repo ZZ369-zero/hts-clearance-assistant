@@ -1,5 +1,5 @@
 const minute = 60000;
-import { feedMinutes as intervals, graceMinutes } from "../public/source-health.js";
+import { feedMinutes as intervals, graceMinutes, pendingCodes } from "../public/source-health.js";
 export { intervals };
 const countFields = {chapter99:"chapter99Rows",chinaTariffs301:"chinaTariffs301Rows",
   policyRules:"policyRuleRows",forcedLabor301:"forcedLabor301Rows",
@@ -35,7 +35,8 @@ export function inspectFeeds(m, now = Date.now()) {
         (id !== "adcvdLocal" && state?.detail?.retainedPreviousEntries)) reasons.push("抓取回退");
     if (audit?.warning) notes.push(audit.warning);
     if (audit?.differences?.length) reasons.push("存在未解释的规则差异");
-    if (audit?.unmatched?.length) notes.push(audit.unmatched.length+" 个编码待核");
+    const pending = pendingCodes(audit);
+    if (pending.length) notes.push(pending.length+" 个编码待核");
     return {id, count, checkedAt:state?.lastCheckedAt, syncedAt:state?.lastSyncAt,
       level:reasons.length ? "alert" : notes.length ? "review" : "ok", reasons, notes};
   });

@@ -1,3 +1,4 @@
+import { noticeFor } from "../public/notice-hts.js";
 import { china301Note20gSeatingOverrides } from "./note20g.js";
 import { transfers } from "../public/hts-transfers.js";
 import { readFileSync } from "node:fs";
@@ -7,6 +8,38 @@ const readDefault = name => JSON.parse(readFileSync(new URL("../public/data/" + 
 const digits = code => String(code || "").replace(/\D/g, "");
 const unique = values => [...new Set(values)].sort();
 const validDate = value => Boolean(value) && Number.isFinite(Date.parse(value));
+
+// Compare independent entries on a successor number, never copy the former rate.
+function checkTransfers(check, evidence) {
+  let total = 0, aligned = 0;
+  for (const item of check.review) {
+    if (!item.transfer) continue;
+    const prior = unique(evidence(item.code));
+    item.successors = item.transfer.current.map(code=>{
+      const current = unique(evidence(code));
+      const missing = prior.filter(id=>!current.includes(id));
+      const complete = Boolean(prior.length && !missing.length);
+      total++;
+      if (complete) aligned++;
+      return {code,current,missing,complete};
+    });
+    item.independent = item.successors.every(s=>s.complete);
+  }
+  check.independent = check.review.filter(r=>r.independent).length;
+  check.summary += " · 后续号逐项核对 "+aligned+"/"+total+" 条覆盖旧号标记（含重复换号路径）";
+}
+
+// Compare only at current ten-digit granularity. Coverage does not resolve conditions.
+function compareArchive(raw, official, local, current) {
+  const compare = (prefix, table) => {
+    const matching = current.filter(code=>code.startsWith(prefix));
+    const matched = matching.filter(code=>table.some(key=>code.startsWith(key)));
+    const conditional = matched.filter(code=>Object.keys(official).some(key=>code.startsWith(key) && official[key].condition));
+    return {prefix,total:matching.length,matched:matched.length,conditional:conditional.length};
+  };
+  return [...raw.removed.map(k=>({...compare(k,Object.keys(official)),side:"本地"})),
+    ...raw.added.map(k=>({...compare(k,local),side:"附件"}))];
+}
 
 // A missing link is a review item, not proof a historical classification is invalid.
 export function inspectSources(manifest, now = Date.now(), read = readDefault) {
@@ -63,10 +96,12 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
     annex.comparison.removed.length + " 项 · 原表独有 " + annex.comparison.added.length + " 项",
     historic && validDate(historic.effectiveTo) ? [] : ["date"], absent(read("section122-exclusions").codes));
   checks.section122.through = historic?.effectiveTo;
+  checks.section122.comparison = compareArchive(annex.comparison,annex.rows,
+    read("section122-exclusions").codes,[...prefixes].filter(k=>k.length===10));
   const metals = read("section232"), vehicles = read("section232-vehicle-parts").lists;
   const metalGaps = absent(metals.entries.map(r => r.hts));
   const carGaps = absent(vehicles.flatMap(v => v.codes.map(r => r.hts)));
-  record("section232", "主表待核 " + metalGaps.length + " 个编码 · 车辆待核 " + carGaps.length + " 个编码",
+  record("section232", "主表旧号 " + metalGaps.length + " 个 · 车辆表旧号 " + carGaps.length + " 个编码",
     [...metals.entries.filter(r => !headings.has(r.chapter99)), ...vehicles.filter(v =>
       !headings.has(v.chapter99) || !headings.has(v.zeroDutyChapter99) || !Number.isFinite(v.rate))],
     [...metalGaps, ...carGaps], [metals, ...vehicles].some(v => v.discoveryStatus !== "discovered") ? "清单发现状态需复核" : "");
@@ -79,7 +114,25 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   record("adcvdOfficial", "ITA 候选 " + ita.candidateCount + " 个 · 列有税号 " + ita.cases.length +
     " 个 · 未列税号 " + noHts.length + " 个 · 未取得案件页 " + (ita.candidateCount - ita.cases.length - noHts.length) + " 个",
     ad.official?.error || !ad.official?.title ? ["access"] : [], [], "未验证所有案件状态和保证金率");
-  checks.adcvdOfficial.withoutHts = noHts.map(r => ({id:r.case, product:r.product}));
+  checks.adcvdOfficial.withoutHts = noHts.map(r => {
+    const source = noticeFor(r);
+    if (!source) return {id:r.case,product:r.product};
+    const codes = source.codes.filter(h=>prefixes.has(h));
+    const unresolved = [...source.unresolved,...source.codes.filter(h=>!prefixes.has(h))];
+    return {id:r.case,product:r.product,notice:{...source,codes,unresolved},retained:Boolean(r.retained)};
+  });
+  const supplement = checks.adcvdOfficial.withoutHts.filter(r=>r.notice);
+  checks.adcvdOfficial.summary += " · 另核对公报 "+supplement.length+" 案，现行税号关联 "+
+    supplement.reduce((n,r)=>n+r.notice.codes.length,0)+" 条，存疑或失配 "+
+    supplement.reduce((n,r)=>n+r.notice.unresolved.length,0)+" 条";
+  const skipped = ita.cases.filter(r=>r.unparsed).map(r=>({
+    id:r.case,count:r.unparsed,values:unique(r.unparsedNumbers || [])
+  }));
+  checks.adcvdOfficial.skipped = skipped;
+  const subheadings = ita.cases.flatMap(r=>r.prefixes || []);
+  const matchedPrefixes = subheadings.filter(code=>prefixes.has(code)).length;
+  checks.adcvdOfficial.summary += " · 八位子目关联可查 "+matchedPrefixes+"/"+subheadings.length+
+    " 条 · 另有 "+skipped.reduce((n,r)=>n+r.count,0)+" 项位数或格式待核";
   const aliases = unique(ad.entries.filter(r => !prefixes.has(r.htsDigits) && r.htsAliases?.some(a => prefixes.has(a))).map(r=>r.htsDigits));
   record("adcvdLocal", "按原始编码及前缀核对 · 其中 " + aliases.length + " 项另有可查别名",
     ad.entries.filter(r => !r.caseNumbers?.length || !r.htsDigits), absent(ad.entries.map(r => r.htsDigits)));
@@ -110,9 +163,25 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
       ...(id === "adcvdLocal" ? {cases: unique(ad.entries.filter(e=>e.htsDigits===code).flatMap(e=>e.caseNumbers))} : {})
     }));
   }
+  const readFlags = read("fda-flags").codes;
+  checkTransfers(checks.fdaFlags,code=>(readFlags[code] || []).map(item=>item.flag));
+  checkTransfers(checks.section232,code=>[
+    ...metals.entries.filter(e=>code.startsWith(e.hts)).map(e=>e.chapter99),
+    ...vehicles.filter(v=>v.codes.some(x=>code.startsWith(x.hts))).map(v=>v.chapter99+" / "+v.zeroDutyChapter99)
+  ]);
   // Link current ITA numbers to their original case for review only.
   const listed = new Map(ita.cases.map(r => [r.case,r]));
   for (const item of checks.adcvdLocal.review) {
+    const links = ad.entries.filter(e=>e.htsDigits===item.code);
+    item.aliases = unique(links.flatMap(e=>e.htsAliases||[]).filter(c=>prefixes.has(c)));
+    item.currentByCase = item.cases.flatMap(id=>{
+      const entry = listed.get(id);
+      if (!entry) return [];
+      const active = entry.codes.filter(code=>prefixes.has(code));
+      const sameParent = active.filter(code=>item.code.length >= 8 && code.startsWith(item.code.slice(0,8)));
+      const subheadings = unique((entry.prefixes || []).filter(c=>prefixes.has(c)));
+      return [{id,activeCount:active.length, sameParent, subheadings, retained:Boolean(entry.retained)}];
+    });
     if (item.code.length < 6) continue;
     item.related = item.cases.flatMap(id => {
       const entry = listed.get(id);
@@ -123,6 +192,16 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   }
   const found = checks.adcvdLocal.review.filter(r => r.related?.length).length;
   checks.adcvdLocal.summary += " · 同案同六位子目有线索 " + found + " 项";
+  for (const r of checks.adcvdLocal.review) {
+    r.category = r.aliases.length ? "已有别名" : r.transfer ? "有换号表" :
+      r.currentByCase.some(x=>x.sameParent.length) ? "同案同八位" :
+      r.related?.length ? "同案同六位" :
+      r.currentByCase.some(x=>x.activeCount) ? "仅同案有现行号" :
+      r.currentByCase.some(x=>x.subheadings.length) ? "仅同案八位线索" : "缺直接线索";
+  }
+  const sorted = ["缺直接线索","仅同案八位线索","仅同案有现行号","同案同六位","同案同八位","有换号表","已有别名"];
+  checks.adcvdLocal.review.sort((a,b)=>sorted.indexOf(a.category)-sorted.indexOf(b.category));
+  checks.adcvdLocal.categories = sorted.map(label=>({label,count:checks.adcvdLocal.review.filter(r=>r.category===label).length}));
   const legacy = checks.fdaFlags.review.find(r => r.code === "1901108500");
   if (legacy) {
     const flags = read("fda-flags").codes;
@@ -132,10 +211,18 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
     legacy.note = "历史税号，未确认直接后续号。现行 1901.10 下 " + current.length +
       " 个十位税号中 " + hits + " 个在第三方表独立列有 FD4。";
   }
-  checks.policyRules.notices = policy.alerts.filter(a => a.severity === "info").map(a=>({title:a.message, url:a.sourceUrl, date:a.publicationDate}));
+  checks.policyRules.notices = policy.alerts.filter(a => a.severity === "info").map(a=>({
+    title:a.message,url:a.sourceUrl,date:a.publicationDate,
+    review:/^https:\/\/www\.federalregister\.gov\/documents\/2026\/12\/16\/2026-25558\//.test(a.sourceUrl)
+      ? "已核对墨西哥产能过剩调查决定。该公告未列本项目对华计税变更，后续行动另行跟进。" : undefined
+  }));
+  if (checks.policyRules.notices.length && checks.policyRules.notices.every(n=>n.review) &&
+      policy.alerts.length === checks.policyRules.notices.length && checks.policyRules.warning==="有候选公告待复核")
+    checks.policyRules.warning = "";
   for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
     const a = checks[id], n = a.review.filter(r => r.transfer).length;
-    if (n) a.summary += " · 已查明换号 " + n + " 项，适用范围待核";
+    if (n) a.summary += " · 已查明换号 " + n + " 项" + (a.independent != null
+      ? "，其中 " + a.independent + " 项的后续号均有独立记录" : "，适用范围待核");
   }
   return checks;
 }

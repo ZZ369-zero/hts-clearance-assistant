@@ -200,7 +200,31 @@ console.log("Fee and source tests passed: class 499, fiscal year, minimum, maxim
 assert.match(feeEls.reviewStatus.innerHTML, /官方来源核对与变更提醒/);
 assert.match(feeEls.reviewStatus.innerHTML, /CustomsInfo/);
 assert.match(feeEls.reviewStatus.innerHTML, /白宫 Annex II/);
-const { page: itaPage } = await openPage();
+assert.match(feeEls.reviewStatus.innerHTML, /对华排除延期跟踪/);
+const { page: itaPage } = await openPage({date:"2026-12-30T00:00:00Z"});
+await itaPage.loadSyncStatus();
+const cards = itaPage.els.syncSourceList.innerHTML;
+const originalCards = itaPage.els.syncSourceList.innerHTML;
+itaPage.els.syncSourceList.innerHTML = "expanded";
+await itaPage.loadSyncStatus(true);
+assert.equal(itaPage.els.syncSourceList.innerHTML,"expanded","Unchanged polling must preserve expanded lists");
+itaPage.els.syncSourceList.innerHTML = originalCards;
+const official = itaPage.state.syncSources.find(s=>s.id==="adcvdOfficial").audit;
+if (official.withoutHts?.some(r=>r.id==="A-570-232" && r.notice?.codes.includes("8414801615"))) {
+  assert.match(cards,/2026-24455/);
+  await selectHts(itaPage, "8414801615");
+  assert.match(itaPage.els.adMatches.innerHTML,/A-570-232/);
+  assert.match(itaPage.els.adMatches.innerHTML,/2026-24455/);
+  assert.match(itaPage.els.adMatches.innerHTML,/初裁公告/);
+  assert.equal(itaPage.els.adCvdRate.value, "0");
+}
+const transfer = itaPage.state.syncSources.find(s=>s.id==="section232").audit.review?.find(r=>r.code==="8413919010");
+if (transfer?.successors?.some(t=>t.code==="8413919015" && !t.complete)) {
+  await selectHts(itaPage, "8413919015");
+  assert.match(itaPage.els.adMatches.innerHTML,/8413919010/);
+  assert.match(itaPage.els.riskSummary.innerHTML,/旧税号关联待核/);
+  assert.doesNotMatch(itaPage.els.additionalDutyList.innerHTML,/未命中.{0,50}不适用/s);
+}
 await selectHts(itaPage, "4412100500");
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=A-570-211/);
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=C-570-212/);

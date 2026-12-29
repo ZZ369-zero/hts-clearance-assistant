@@ -27,13 +27,21 @@ def parse_case(case, html):
     if len(headers) < 3 or headers[:2] != ["Case #" + case, "China"]:
         raise ValueError("case or country not verified")
     cells = re.findall(r'class="hts-item">([^<]+)', html)
-    numbers = [re.sub(r"\D", "", n) for n in cells
-               if re.fullmatch(r"\s*\d{4}\.\d{2}\.\d{2}(?:\.?\d{2})?\s*", n)]
+    numbers, skipped = [], []
+    for cell in cells:
+        value = unescape(cell).strip()
+        if re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(?:\.?\d{2})?", value):
+            numbers.append(value.replace(".", ""))
+        else:
+            # Keep six-digit references and malformed values for review only.
+            skipped.append(value[:64])
     record = {"case": case, "product": headers[2], "url": ITA + case,
               "checkedAt": datetime.now(timezone.utc).isoformat(),
               "codes": sorted({n for n in numbers if len(n) == 10}),
               "prefixes": sorted({n for n in numbers if len(n) == 8}),
-              "unparsed": len(cells) - len(numbers)}
+              "unparsed": len(skipped)}
+    if skipped:
+        record["unparsedNumbers"] = skipped
     if not numbers:
         if cells or not re.search(r'HTS Numbers</h2>.{0,600}?No data is available to display\.', html, re.S):
             raise ValueError("unrecognized ITA HTS table")
@@ -69,6 +77,9 @@ def main():
     except Exception:
         discovery_error = True
     previous = {code for code in old.get("attempts", {}) if CASE.fullmatch(code)}
+    # Invalidate previously reviewed references on discovery, even between page rotations.
+    for code in pending.keys() & notices.keys():
+        pending[code]["notice"] = notices[code]
     candidates = seed | set(notices) | set(cases) | set(pending) | previous
     queue = sorted(candidates, key=lambda code: (cases.get(code, {}).get("checkedAt", ""), code))
     # Rotate on scheduled exports. A failed lookup must not starve later cases.
@@ -89,7 +100,7 @@ def main():
                 if code in cases:
                     cases[code]["retained"] = True
             else:
-                notice = notices.get(code) or cases.get(code, {}).get("notice")
+                notice = notices.get(code) or cases.get(code, {}).get("notice") or pending.get(code, {}).get("notice")
                 if notice:
                     record["notice"] = notice
                 if record.get("noHts"):

@@ -24,7 +24,10 @@ export function transferAlerts(hts, sources) {
     if (!["section232","adcvdLocal","fdaFlags","epaFlags"].includes(source.id)) continue;
     for (const transfer of transfers) {
       if (transfer.current.includes(input) && source.audit?.unmatched?.includes(transfer.previous)) {
-        matches.push({ ...transfer, source: source.name });
+        const prior = source.audit.review?.find(r=>r.code===transfer.previous);
+        const successor = prior?.successors?.find(s=>s.code===input);
+        if (successor?.complete) continue;
+        matches.push({ ...transfer, id:source.id, source: source.name, missing:successor?.missing || [] });
       }
     }
   }

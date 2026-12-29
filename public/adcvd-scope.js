@@ -1,3 +1,4 @@
+import { noticeMatches } from "./notice-hts.js?v=20261230-1";
 // ITA lists the old number under HTS Numbers and both successors in Scope of the Order.
 // https://beta.trade.gov/adcvd?adcvdcase=A-570-899
 // https://www.usitc.gov/tariff_affairs/documents/484%28f%29_committee_changes_for_january_1_2025-final.pdf#page=13
@@ -28,7 +29,7 @@ export function withAdCvdScopeUpdates(entries) {
 // Eight-digit listings prompt a scope check, never a ten-digit match.
 export function addItaCases(input, local, snapshot) {
   const digits = String(input).replace(/\D/g, "");
-  if (!/^\d{10}$/.test(digits) || !snapshot?.cases?.length) return local;
+  if (!/^\d{10}$/.test(digits) || !Array.isArray(snapshot?.cases)) return local;
   const seen = new Set(local.flatMap(row => row.caseNumbers || []));
   const additions = [];
   for (const record of snapshot.cases) {
@@ -47,5 +48,5 @@ export function addItaCases(input, local, snapshot) {
       reason: (exact ? "美国商务部 ITA 案件页列有该税号。" : "仅命中 ITA 八位子目，未核实具体十位税号。") + "须按案令状态、原产地和书面商品范围复核，不自动加税。"
     });
   }
-  return [...local, ...additions];
+  return [...local, ...additions, ...noticeMatches(digits, snapshot, seen)];
 }

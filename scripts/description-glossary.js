@@ -1,5 +1,32 @@
 // Match whole HTS fragments only. These drafts remain eligible for model review.
 const phrases = new Map([
+  ["With a face ply of sen (Kalopanax spp.)","表层单板为刺楸属木材（Kalopanax spp.）的"],
+  ["The largest surface area of which is less than 38.7 cm2","最大表面的面积小于38.7平方厘米的"],
+  ["Miniature type of a kind described in statistical note 2 to this chapter","本章统计注释2所述的微型品种"],
+  ["Whole bovine leather, of a unit surface area not exceeding 28 square feet (2.6 m2)","整张牛皮革，每张表面积不超过28平方英尺（2.6平方米）"],
+  ["Of bovines, and of a unit surface area not exceeding 28 square feet (2.6 m2)","牛科动物的，每张表面积不超过28平方英尺（2.6平方米）"],
+  ["Weighing more than 270 g/m2 but not more than 340 g/m2 (410)","每平方米重量超过270克但不超过340克的（410）"],
+  ["Measuring not more than 5.25 m2 in area (665)","面积不超过5.25平方米的（665）"],
+  ["Of double knit or interlock construction (222)","双面针织或双罗纹组织的（222）"],
+  ["Skirts and divided skirts imported as parts of suits (342)","作为套装组成部分进口的裙子及裙裤（342）"],
+  ["Having shanks or threads with a diameter of less than 6 mm","杆部或螺纹直径小于6毫米的"],
+  ["Having shanks or threads with a diameter of 6 mm or more","杆部或螺纹直径为6毫米及以上的"],
+  ["Incorporating optical disc (including compact disc) players or recorders","装有光盘（包括激光唱片）播放或录制装置的"],
+  ["Of radio navigational aid apparatus (except radar)","无线电导航辅助设备用（雷达除外）"],
+  ["Norway lobsters (Nephrops norvegicus)","挪威海螯虾（Nephrops norvegicus）"],
+  ["Of an alcoholic strength by volume over 14 percent vol","酒精体积分数超过14%的"],
+  ["Of an alcoholic strength by volume not over 14 percent vol","酒精体积分数不超过14%的"],
+  ["Mixed mainly or solely with synthetic filaments (618)","主要或仅与合成纤维长丝混纺的（618）"],
+  ["Having a cross-sectional area of less than 232 cm2","横截面积小于232平方厘米的"],
+  ["Having a cross-sectional area of 232 cm2 or more","横截面积为232平方厘米及以上的"],
+  ["Nile perch (Lates niloticus)","尼罗河鲈（Lates niloticus）"],
+  ["Of ash (Fraxinus spp.)","白蜡树属木材制（Fraxinus spp.）"],
+  ["Keruing (Dipterocarpus spp.)","龙脑香属木材（Dipterocarpus spp.）"],
+  ["Livers, roes, milt, fish fins, heads, tails, maws and other edible fish offal","鱼肝、鱼卵、鱼精、鱼鳍、鱼头、鱼尾、鱼鳔及其他可食用鱼杂碎"],
+  ["Having a specified protein content not exceeding 12.9% by weight","指定蛋白质含量按重量计不超过12.9%的"],
+  ["Herbal teas and herbal infusions (single species, unmixed)","草本茶和草本浸泡饮品（单一品种，未混合）"],
+  ["Put up for retail sale as food suitable for infants or for dietetic purposes","适于婴儿食用或供特殊膳食用途的食品，零售包装"],
+  ["In containers each holding more than 0.3 kg, drained weight","按沥干重量计，每个容器装量超过0.3千克的"],
   ["In containers each holding less than 1.4 kg","每个容器装量不足1.4千克的"],
   ["Having a face ply more than 6 mm in thickness","表层单板厚度超过6毫米的"],
   ["Fabrics specified in note 9 to section XI","第十一类注释9规定的纺织物"],
@@ -279,6 +306,23 @@ const phrases = new Map([
 ]);
 
 const templates = [
+  [/^Other wool, finer than (\d+)s but not finer than (\d+)s$/, "其他羊毛，比$1支细但不比$2支细"],
+  [/^Other, insulated for cold weather protection \((\d{3})\)$/, "其他，具有保暖防寒层的（$1）"],
+  [/^Not made on a power-driven loom \((\d{3})\)$/, "非动力织机织造的（$1）"],
+  [/^Of knitted or crocheted textile fabric \((\d{3})\)$/, "针织或钩编织物制（$1）"],
+  [/^Other garments, of the type described in heading (\d{4})$/, "品目$1所述类型的其他服装"],
+  [/^Overcoats, carcoats, capes, cloaks and similar garments \((\d{3})\)$/, "大衣、短大衣、披肩、斗篷及类似服装（$1）"],
+  [/^Recreational performance outerwear \((\d{3})\)$/, "休闲运动功能性外衣（$1）"],
+  [/^Parts and accessories for the musical instruments of heading (\d{4})$/, "品目$1所列乐器的零件和附件"],
+  [/^Of instruments and apparatus of subheading (\d{4}\.\d{2}(?:\.\d{2})?)$/, "子目$1所列仪器及装置用"],
+  [/^Over ([\d,]+) megabits but not over ([\d,]+) megabits$/, "超过$1兆比特但不超过$2兆比特的"],
+  [/^In containers holding more than ([\d.]+) liters but not more than ([\d.]+) liters$/, "容器装量超过$1升但不超过$2升的"],
+  [/^With internal combustion piston engine of a cylinder capacity exceeding ([\d,]+) cc but not exceeding ([\d,]+) cc$/, "装有气缸排量超过$1立方厘米但不超过$2立方厘米的活塞式内燃机"],
+  [/^Having both wheels exceeding ([\d.]+) cm but not exceeding ([\d.]+) cm in diameter$/, "两轮直径均超过$1厘米但不超过$2厘米的"],
+  [/^Of an unladen weight exceeding ([\d,]+) but not exceeding ([\d,]+) kg$/, "空载重量超过$1千克但不超过$2千克的"],
+  [/^Having over one jewel but not over (\d+) jewels in the movement$/, "机芯宝石数超过1颗但不超过$1颗的"],
+  [/^In an aggregate quantity not to exceed ([\d,]+) metric tons in any calendar year$/, "每一日历年合计数量不超过$1公吨的"],
+  [/^Goods provided for in HTS (\d{4}\.\d{2}\.\d{2}) described in U\.S\. note (\d+) to this subchapter$/, "归入税号$1且符合本分章美国注释$2所述条件的货物"],
   [/^Having a rim diameter greater than ([\d.]+) cm \((\d+) inches\) but not more than ([\d.]+) cm \((\d+) inches\)$/, "轮辋直径超过$1厘米（$2英寸）但不超过$3厘米（$4英寸）的"],
   [/^Having a rim diameter greater than ([\d.]+) cm \((\d+) inches\)$/, "轮辋直径超过$1厘米（$2英寸）的"],
   [/^Of a fat content, by weight, exceeding ([\d.]+) percent but not exceeding ([\d.]+) percent$/, "按重量计，脂肪含量超过$1%但不超过$2%的"],
@@ -331,8 +375,43 @@ function measureFragment(text) {
   return comparisons.get(prefix || suffix) + value + units.get(unit);
 }
 
+const months = "January February March April May June July August September October November December".split(" ");
+function seasonalEntry(text) {
+  const match = text.match(/^If entered( for consumption)? (?:during|in) the period from (.+)$/);
+  if (!match) return "";
+  const tail = match[2].replace(/\bInclusive\b/g,"inclusive");
+  const span = tail.match(/^(\w+) (\d{1,2}),? in any year,? to the (last day of the )?following (\w+)(?: (\d{1,2}))?, inclusive$/);
+  const date = (month, day) => {
+    const index = months.indexOf(month);
+    if (index<0 || !(Number(day)>=1 && Number(day)<=[31,29,31,30,31,30,31,31,30,31,30,31][index])) return "";
+    return (index+1)+"月"+day+"日";
+  };
+  const entered = match[1] ? "申报进口供消费" : "申报进口";
+  if (span && Boolean(span[3]) !== Boolean(span[5]) && months.indexOf(span[4]) < months.indexOf(span[1])) {
+    const start = date(span[1],span[2]);
+    const end = span[3] && months.includes(span[4]) ? (months.indexOf(span[4])+1)+"月最后一天" : date(span[4],span[5]);
+    if (start && end) return "在每年"+start+"至次年"+end+"期间（含首尾两日）"+entered+"的";
+  }
+  if (!tail.endsWith(", in any year")) return "";
+  const periods = tail.slice(0,-", in any year".length).split(", or the period from ").map(part=>{
+    const b = part.match(/^(\w+) (\d{1,2}) to (\w+) (\d{1,2}), inclusive$/);
+    if (!b || months.indexOf(b[1])>months.indexOf(b[3]) || (b[1]===b[3] && +b[2]>+b[4])) return "";
+    const start = date(b[1],b[2]), end = date(b[3],b[4]);
+    return start && end && start+"至"+end;
+  });
+  return periods.every(Boolean) ? "在每年"+periods.join("或")+"期间（含首尾两日）"+entered+"的" : "";
+}
+
 function translateFragment(text) {
   if (phrases.has(text)) return phrases.get(text);
+  if (text.startsWith("If entered ")) return seasonalEntry(text);
+  const quota = text.match(/^Goods provided for in subheading ([\d., or]+?),? subject to the quantitative limits specified in U\.S\. note (\d+) to this subchapter$/);
+  if (quota) {
+    const codes = quota[1].split(/,? or |, */);
+    if (codes.every(code=>/^\d{4}\.\d{2}\.\d{2}$/.test(code))) {
+      return "归入子目"+quota[1].replace(/,? or /g,"或").replace(/, */g,"、")+"且受本分章美国注释"+quota[2]+"规定数量限制的货物";
+    }
+  }
   for (const [pattern, replacement] of templates) {
     if (pattern.test(text)) return text.replace(pattern, replacement);
   }
