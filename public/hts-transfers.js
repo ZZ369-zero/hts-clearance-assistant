@@ -17,6 +17,46 @@ export const transfers = [
   ["0811905200","0811905210 0811905290",feb],
   ["3004909284","3004909271",feb]
 ].map(([previous, codes, url]) => ({previous, current: codes.split(" "), url}));
+
+// Read-only evidence for transferred numbers. Do not mix metal coverage and
+// vehicle-use coverage, or infer a rate from a heading or a predecessor.
+export const chapter99Pdf = "https://hts.usitc.gov/reststop/file?release=currentRelease&filename=Chapter%2099";
+export const noteLabels = Object.freeze({
+  "16(c)(vi)":"铝衍生品", "16(c)(vii)":"钢衍生品", "16(c)(ix)":"铝衍生品", "16(c)(x)":"钢衍生品",
+  "33(g)":"乘用车及轻卡零件", "38(i)":"中重型车辆零件"
+});
+
+export function notePdf(release) {
+  if (!/^\d{4}HTSRev\d+$/.test(release)) return null;
+  return chapter99Pdf.replace("currentRelease", release);
+}
+
+export function transferEvidence(check, release, now = Date.now()) {
+  const age = now - Date.parse(check?.checkedAt);
+  if (!notePdf(release) || check?.release !== release || check.url !== chapter99Pdf ||
+      check.failedAt || !Number.isFinite(age) || !Number.isInteger(check.count) || check.count <= 0 ||
+      age < -60000 || age >= 14*3600000 || !Object.keys(check.byCode || {}).length) return null;
+  const evidence = { byCode:check.byCode, release };
+  for (const {previous,current} of transfers) {
+    if (!Object.hasOwn(check.byCode,previous)) continue;
+    if (current.some(code=>!compareNoteCoverage(evidence,previous,code))) return null;
+  }
+  return evidence;
+}
+
+export function compareNoteCoverage(evidence, old, current) {
+  const byCode = evidence?.byCode;
+  if (!byCode || !Array.isArray(byCode[old]) || !Array.isArray(byCode[current])) return null;
+  const valid = (item, digits) => item && Object.hasOwn(noteLabels,item.note)
+    && Number.isInteger(item.page) && item.page > 0 && item.page < 5000
+    && typeof item.number === "string" && /^\d{4}(?:\.\d{2}(?:\.\d{2}(?:\d{2})?)?)?$/.test(item.number)
+    && digits.startsWith(item.number.replaceAll(".",""));
+  if (![old,current].every(key=>byCode[key].every(item=>valid(item,key)))) return null;
+  const present = byCode[current];
+  const missing = byCode[old].filter(item=>!present.some(v=>v.note===item.note));
+  return {present, missing, release:evidence.release};
+}
+
 export function transferAlerts(hts, sources) {
   const input = String(hts).replace(/\D/g, "");
   const matches = [];
@@ -27,7 +67,9 @@ export function transferAlerts(hts, sources) {
         const prior = source.audit.review?.find(r=>r.code===transfer.previous);
         const successor = prior?.successors?.find(s=>s.code===input);
         if (successor?.complete) continue;
-        matches.push({ ...transfer, id:source.id, source: source.name, missing:successor?.missing || [] });
+        const coverage = source.id === "section232"
+          ? compareNoteCoverage(source.audit.noteTables, transfer.previous, input) : null;
+        matches.push({ ...transfer, id:source.id, source: source.name, missing:successor?.missing || [], coverage });
       }
     }
   }

@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { addItaCases } from "../public/adcvd-scope.js";
 import { noticeFor } from "../public/notice-hts.js";
 import { pendingCodes } from "../public/source-health.js";
-import { transferAlerts } from "../public/hts-transfers.js";
+import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf, chapter99Pdf } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
-import { exclusionBulletins } from "./official-review.js";
+import { exclusionBulletins, section232Review } from "./official-review.js";
 
 const read = name=>JSON.parse(readFileSync(new URL("../public/data/"+name+".json",import.meta.url),"utf8"));
 const manifest = read("manifest");
@@ -66,6 +66,40 @@ assert.ok(pendingCodes(fda).includes("0811905200"));
 assert.deepEqual(transferAlerts("0811905210",sources),[]);
 assert.deepEqual(transferAlerts("0811905290",sources)[0].missing,["FD4"]);
 assert.deepEqual(fake.codes["0811905290"],[{flag:"FD1"}]);
+
+// Check distinct steel, aluminum and vehicle headings without inferring tax treatment.
+const release = "2026HTSRev24";
+const fixture = {release, url:chapter99Pdf, tables:{
+  "16(c)(vi)":[["8708.29.5160",238]], "16(c)(vii)":[["8413.91.9010",239]],
+  "16(c)(ix)":[["8479.90.9596",241]], "16(c)(x)":[["8479.90.95",241]],
+  "33(g)":[["8708.29",521]], "38(i)":[["8708.29.51",536]]
+}};
+assert.deepEqual(Object.keys(fixture.tables), Object.keys(noteLabels));
+const now = Date.parse("2026-12-29T18:00:00Z");
+const check = {...section232Review(fixture,release), checkedAt:new Date(now).toISOString()};
+assert.equal(check.count,6);
+const evidence = transferEvidence(check,release,now);
+const compare = (old,next)=>compareNoteCoverage(evidence,old,next);
+assert.deepEqual(compare("8479909596","8479909510").present.map(r=>r.note),["16(c)(x)"]);
+assert.deepEqual(compare("8479909596","8479909591").missing.map(r=>r.note),["16(c)(ix)"]);
+assert.deepEqual(compare("8708295160","8708295150").present.map(r=>r.note),["33(g)","38(i)"]);
+assert.deepEqual(compare("8708295160","8708295190").missing.map(r=>r.note),["16(c)(vi)"]);
+assert.deepEqual(compare("8413919010","8413919015").present,[]);
+assert.equal(compare("8413919010","8413919011"),null);
+assert.match(notePdf(release),/release=2026HTSRev24&/);
+assert.equal(notePdf("bad&filename=a"),null);
+assert.equal(transferEvidence(check,release,now+14*3600000),null);
+assert.equal(transferEvidence(check,release,now-61000),null);
+for (const patch of [{release:"2026HTSRev25"},{url:"invalid"},{checkedAt:"bad"},{failedAt:check.checkedAt},{byCode:{}}])
+  assert.equal(transferEvidence({...check,...patch},release,now),null);
+for (const patch of [{note:"other"},{page:-1},{number:"8708.29"},{number:8479}]) {
+  const broken = structuredClone(check);
+  Object.assign(broken.byCode["8479909510"][0], patch);
+  assert.equal(transferEvidence(broken,release,now),null);
+}
+assert.throws(()=>section232Review(fixture,"2026HTSRev25"));
+for (const values of [undefined,[],[["not-code",100]],[["8479.90.95",0]]])
+  assert.throws(()=>section232Review({...fixture,tables:{...fixture.tables,"16(c)(x)":values}},release));
 
 const base = {document_number:"2026-22925",title:"China exclusion extension",
   html_url:"https://www.federalregister.gov/documents/2026/11/10/2026-22925/example",publication_date:"2026-11-10"};

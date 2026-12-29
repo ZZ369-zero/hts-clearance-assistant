@@ -1,6 +1,6 @@
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
-import { transferAlerts } from "./hts-transfers.js?v=20261230-review-1";
+import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261230-232-review-3";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261230-review-1";
 import {
@@ -946,6 +946,11 @@ async function loadSyncStatus(refresh = false) {
     for (const source of data.sources || []) {
       const check = review?.checks?.[source.id.startsWith("adcvd") ? "adcvd" : source.id === "chinaTariffs301" ? "ustr301" : source.id];
       source.checkFailed = Boolean(check?.failedAt);
+      if (source.id === "section232" && data.staticMode && source.audit) {
+        const noteTables = transferEvidence(check, data.release);
+        source.audit = { ...source.audit, noteTables };
+        if (!noteTables) source.reviewIssue = "第 99 章换号待核";
+      }
       if (source.id === "chinaTariffs301") {
         const last = Date.parse(check?.checkedAt);
         source.reviewIssue = !Number.isFinite(last) || Date.now()-last > 14*3600000 ? "延期核查超时" :
@@ -1033,14 +1038,14 @@ function renderOfficialReview(review) {
     els.reviewStatus.textContent = "官方来源比对记录暂不可用，请复核基础数据。";
     return;
   }
-  const labels = { ustr301: "301 · 对华排除延期跟踪", section122: "Section 122 · 后续公告", adcvd: "AD/CVD", epaFlags: "EPA", fdaFlags: "FDA" };
+  const labels = { ustr301: "301 · 对华排除延期跟踪", section232: "232 · 第 99 章换号核查", section122: "Section 122 · 后续公告", adcvd: "AD/CVD", epaFlags: "EPA", fdaFlags: "FDA" };
   const rows = Object.entries(labels).map(([key, label]) => {
     const check = review.checks[key];
     const message = (check?.failedAt && check?.text ? "以下为上次成功记录。 " : "") + (check?.text || "尚无可用比对记录");
     const notices = (check?.notices || []).filter(n => /^https:\/\/www\.federalregister\.gov\/documents\//.test(n.url))
       .map(n => `<p><a href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(n.date)} · ${escapeHtml(n.title)} ↗</a></p>`).join("");
-    const url = check?.url;
-    const safe = /^https:\/\/(?:www\.(?:whitehouse|epa|fda|govinfo|federalregister)|access\.trade)\.gov\//.test(url || "");
+    const url = key === "section232" ? notePdf(check?.release) : check?.url;
+    const safe = /^https:\/\/(?:www\.(?:whitehouse|epa|fda|govinfo|federalregister)|access\.trade|hts\.usitc)\.gov\//.test(url || "");
     return `<div><strong>${label}</strong> · ${check?.failedAt ? "本次获取失败 · " : ""}${escapeHtml(formatTime(check?.checkedAt))}
       <p>${escapeHtml(message)} ${safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}</p>${notices}</div>`;
   });
@@ -1068,7 +1073,21 @@ function caseLink(id) {
   return `<a target="_blank" rel="noopener noreferrer" href="https://beta.trade.gov/adcvd?adcvdcase=${id}">${id} ↗</a>`;
 }
 
-function renderReviewRow(r) {
+function renderNoteCoverage(coverage) {
+  if (!coverage) return "";
+  const url = notePdf(coverage.release);
+  if (!url) return "";
+  const links = items=>items.map(item=>
+    `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}#page=${Number(item.page)}">${escapeHtml(noteLabels[item.note])} ${escapeHtml(item.number)} · 注 ${escapeHtml(item.note)}（第 ${Number(item.page)} 页）↗</a>`
+  ).join("、");
+  const present = coverage.present.length
+    ? `新号或上级子目列名于${links(coverage.present)}。需核实商品材质或用途。`
+    : "所核六组清单未找到新号或其上级子目，不能据此认定豁免。";
+  const missing = coverage.missing.length ? `<br>旧号另见${links(coverage.missing)}，新号适用范围待核。` : "";
+  return `<br>${present}${missing}`;
+}
+
+function renderReviewRow(r, noteTables) {
   const codes = values=>escapeHtml(values.join(" / "));
   const link = r.transfer && /^https:\/\/www\.usitc\.gov\//.test(r.transfer.url)
     ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.transfer.url)}">USITC 换号 ↗</a>` +
@@ -1078,7 +1097,7 @@ function renderReviewRow(r) {
     `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.archive)}">历史税表 ↗</a> ${escapeHtml(r.note)}` : "";
   const successors = (r.successors || []).map(s=>
     `<p>→ ${escapeHtml(s.code)} · ${s.complete ? "独立列有 " + codes(s.current) :
-      "仍需核对 " + codes(s.missing)} </p>`).join("");
+      "仍需核对 " + codes(s.missing)}${renderNoteCoverage(compareNoteCoverage(noteTables, r.code, s.code))}</p>`).join("");
   const related = (r.cases || []).map(id=>{
     const item = r.currentByCase?.find(v=>v.id===id);
     const six = r.related?.find(v=>v.id===id);
@@ -1101,7 +1120,7 @@ function renderAuditDetails(audit) {
     sections.push("<span>按线索分组。关联案号仅供核查，不能据此扩大征税范围。</span>");
     for (const {label} of audit.categories) group(label, rows.filter(r=>r.category===label), renderReviewRow);
   } else {
-    group("查看待核编码",rows.filter(r=>!r.independent),renderReviewRow);
+    group("查看待核编码",rows.filter(r=>!r.independent),r=>renderReviewRow(r,audit.noteTables));
     group("后续号已独立列明",rows.filter(r=>r.independent),renderReviewRow);
   }
   const other = [...pendingCodes(audit).filter(c=>!rows.some(r=>r.code===c)), ...(audit.differences || [])];
@@ -2217,7 +2236,7 @@ function finishProduct(row, adItems, rules = []) {
   els.adMatches.innerHTML = adItems.join("") || '<span>AD/CVD · 未匹配案件，仍需核对商品范围</span>';
   const transfers = transferAlerts(row.htsno, state.syncSources);
   for (const entry of transfers) {
-    els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。${entry.missing.length ? "两表仍有 " + entry.missing.length + " 项标记差异，详见数据中心。" : ""}请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a></p>`;
+    els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。${entry.missing.length ? "两表仍有 " + entry.missing.length + " 项标记差异，详见数据中心。" : ""}请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a>${renderNoteCoverage(entry.coverage)}</p>`;
   }
   const pending = rules.some(rule => rule.ustrProductCondition?.available && !rule.exclusionApplies);
   const excluded = rules.filter(rule => rule.exclusionApplies || rule.exempt).map(rule => rule.code);
@@ -3775,6 +3794,7 @@ async function staticApi(path, options = {}) {
       staticMode: true,
       autoSync: true,
       serverTime: manifest.generatedAt,
+      release: manifest.release?.name,
       sources: (manifest.sources || []).map(s => ({ ...s, audit: manifest.integrity?.[s.id] }))
     };
   }

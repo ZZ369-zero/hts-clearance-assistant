@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
+import { noteLabels, transfers, chapter99Pdf } from "../public/hts-transfers.js";
 import { VALID_TO, chapter99Period } from "../public/ustr-301-exclusion-engine.js";
 
 const dir = new URL("../public/data/", import.meta.url);
@@ -100,7 +101,32 @@ async function review301() {
       " 条，除已核实的延期通知外有 "+notices.length+" 条候选。新公告须复核，不自动延长排除期限。"};
 }
 
-export async function updateReview(selected, before = {}, useExisting = false, htsUpdated = true) {
+export function section232Review(data, expectedRelease) {
+  if (!expectedRelease || data?.release !== expectedRelease || data.url !== chapter99Pdf)
+    throw Error("Chapter 99 PDF not aligned with HTML release");
+  const rows = Object.keys(noteLabels).flatMap(note=>{
+    const table = data.tables?.[note];
+    if (!Array.isArray(table) || !table.length) throw Error("Missing Section 232 note " + note);
+    return table.map(([number,page])=>{
+      if (typeof number !== "string" || page >= 5000 || !/^\d{4}(?:\.\d{2}(?:\.\d{2}(?:\d{2})?)?)?$/.test(number) || !Number.isInteger(page) || page<=0)
+        throw Error("Unrecognized Section 232 reference");
+      return {number,note,page};
+    });
+  });
+  const byCode = {};
+  const find = code => rows.filter(row=>code.startsWith(row.number.replaceAll(".","")));
+  for (const {previous,current} of transfers) {
+    const before = find(previous);
+    if (!before.length && !current.some(code=>find(code).length)) continue;
+    byCode[previous] = before;
+    for (const code of current) byCode[code] = find(code);
+  }
+  return {release:expectedRelease, url:chapter99Pdf, partial:true, count:rows.length, byCode,
+    text:expectedRelease + " · 核对第 99 章注释 16(c) 的四组金属清单及 33(g)、38(i) 车辆零件清单，共 " +
+      rows.length + " 条列名。仅用于换号复核，未据此调整税率。"};
+}
+
+export async function updateReview(selected, before = {}, useExisting = false, htsUpdated = true, release) {
   const review = await read("source-review").catch(e => { if (e.code !== "ENOENT") throw e; return { checks: {}, changes: [] }; });
   const now = new Date().toISOString();
   async function check(key, task) {
@@ -114,6 +140,24 @@ export async function updateReview(selected, before = {}, useExisting = false, h
     }
   }
   if (selected.includes("hts") && htsUpdated) await check("ustr301", review301);
+  if (selected.includes("section232")) {
+    const previous = review.checks.section232;
+    const keys = check => Object.entries(check.byCode).flatMap(([code,items]) =>
+      items.map(item => code + " / 注 " + item.note + " / " + item.number));
+    await check("section232", async () => {
+      if (!htsUpdated) throw Error("No verified HTS snapshot for comparison");
+      const expected = release || (await read("manifest")).release?.name;
+      return section232Review(await python("section232-note-tables.py"), expected);
+    });
+    const latest = review.checks.section232;
+    if (previous?.byCode && !latest.failedAt) {
+      const diff = diffKeys(keys(previous), keys(latest));
+      if (diff.added.length || diff.removed.length) {
+        review.changes.unshift({key:"232 · 换号关联的第 99 章列名", at:now, added:diff.added.length,
+          removed:diff.removed.length, examples:[...diff.added.slice(0,3).map(x=>"+ "+x),...diff.removed.slice(0,3).map(x=>"− "+x)]});
+      }
+    }
+  }
   if (selected.includes("adcvd")) await check("adcvd", async () => {
     const data = useExisting ? await read("ita-cases") : await python("collect-ita-cases.py");
     if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !(r.codes?.length || r.prefixes?.length))) throw Error("invalid ITA cases");

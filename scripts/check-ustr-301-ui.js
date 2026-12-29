@@ -218,12 +218,28 @@ if (official.withoutHts?.some(r=>r.id==="A-570-232" && r.notice?.codes.includes(
   assert.match(itaPage.els.adMatches.innerHTML,/初裁公告/);
   assert.equal(itaPage.els.adCvdRate.value, "0");
 }
-const transfer = itaPage.state.syncSources.find(s=>s.id==="section232").audit.review?.find(r=>r.code==="8413919010");
+const audit232 = itaPage.state.syncSources.find(s=>s.id==="section232").audit;
+const transfer = audit232.review?.find(r=>r.code==="8413919010");
 if (transfer?.successors?.some(t=>t.code==="8413919015" && !t.complete)) {
   await selectHts(itaPage, "8413919015");
   assert.match(itaPage.els.adMatches.innerHTML,/8413919010/);
   assert.match(itaPage.els.riskSummary.innerHTML,/旧税号关联待核/);
   assert.doesNotMatch(itaPage.els.additionalDutyList.innerHTML,/未命中.{0,50}不适用/s);
+}
+if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
+    audit232.review?.some(r=>r.code==="8479909596" && r.successors?.some(s=>s.code==="8479909510" && !s.complete))) {
+  await selectHts(itaPage, "8479909510");
+  const text = itaPage.els.adMatches.innerHTML;
+  assert.match(text,/钢衍生品 8479\.90\.95/);
+  assert.match(text,/hts\.usitc\.gov\/reststop\/file\?release=\d{4}HTSRev\d+&amp;filename=Chapter%2099#page=\d+/);
+  assert.match(cards,/钢衍生品 8479\.90\.95/);
+  const subtotal = itaPage.els.surchargeRate.textContent;
+  const original = audit232.noteTables;
+  audit232.noteTables = null;
+  await selectHts(itaPage, "8479909510");
+  assert.doesNotMatch(itaPage.els.adMatches.innerHTML,/钢衍生品 8479\.90\.95/);
+  assert.equal(itaPage.els.surchargeRate.textContent,subtotal);
+  audit232.noteTables = original;
 }
 await selectHts(itaPage, "4412100500");
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=A-570-211/);

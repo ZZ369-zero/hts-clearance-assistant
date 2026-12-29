@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chapterIssues, intervals } from "./monitor-health.js";
 import { chapter99Period } from "../public/ustr-301-exclusion-engine.js";
+import { transferEvidence } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
 
 export function prepareRuntime(runtime) {
@@ -82,6 +83,8 @@ export function verifySnapshot(m, read, now) {
   if (!livePeriod?.agrees || !review.chapter99PeriodAgrees || livePeriod.from!==review.chapter99From ||
       livePeriod.through!==review.chapter99Through || livePeriod.through!==review.verified301Through)
     problems.push("9903.88.69 第 99 章原文与核实期限不一致");
+  if (!transferEvidence(review.checks?.section232, m.release?.name, now))
+    problems.push("Section 232 第 99 章换号核查失败、版本不符或已过期");
   const ustr = review.checks?.ustr301;
   const checked = Date.parse(ustr?.checkedAt);
   if (ustr?.failedAt || !Number.isFinite(checked) || now - checked > 14*3600000)
