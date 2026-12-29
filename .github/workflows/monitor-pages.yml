@@ -1,0 +1,33 @@
+name: HTS read-only monitoring
+on:
+  workflow_run:
+    workflows: ["Static data and GitHub Pages"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "23,53 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Compare to the data that was checked out before this export.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Inspect live data without dispatching updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_RESULT: ${{ github.event.workflow_run.conclusion }}
+        run: node scripts/monitor-pages.js

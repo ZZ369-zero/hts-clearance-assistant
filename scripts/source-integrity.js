@@ -3,13 +3,13 @@ import { transfers } from "../public/hts-transfers.js";
 import { readFileSync } from "node:fs";
 import { isUsableChineseDescription } from "../public/description-helper.js";
 
-const read = name => JSON.parse(readFileSync(new URL("../public/data/" + name + ".json", import.meta.url), "utf8"));
+const readDefault = name => JSON.parse(readFileSync(new URL("../public/data/" + name + ".json", import.meta.url), "utf8"));
 const digits = code => String(code || "").replace(/\D/g, "");
 const unique = values => [...new Set(values)].sort();
 const validDate = value => Boolean(value) && Number.isFinite(Date.parse(value));
 
 // A missing link is a review item, not proof a historical classification is invalid.
-export function inspectSources(manifest, now = Date.now()) {
+export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   const checks = {};
   const record = (id, summary, invalid = [], unmatched = [], warning = "") => {
     checks[id] = { summary, warning, invalid: invalid.length, unmatched: unique(unmatched) };
