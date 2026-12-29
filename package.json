@@ -26,7 +26,8 @@
     "audit:data": "node scripts/audit-data.js",
     "check:policy-sentinel": "node scripts/policy-sentinel-check.js && node scripts/audit-data.js",
     "check:ustr-exclusions": "node scripts/check-ustr-301-exclusions.js && node scripts/check-ustr-301-ui.js",
-    "check": "npm run check:translation-pipeline && npm run check:descriptions && npm run check:search-catalog && npm run check:search-ranking && npm run check:certifications && npm run check:hts-statistical-notes && npm run check:policy-sentinel && npm run check:ustr-exclusions"
+    "check:sync": "node scripts/check-sync-failure.js",
+    "check": "npm run check:sync && npm run check:translation-pipeline && npm run check:descriptions && npm run check:search-catalog && npm run check:search-ranking && npm run check:certifications && npm run check:hts-statistical-notes && npm run check:policy-sentinel && npm run check:ustr-exclusions"
   },
   "engines": {
     "node": ">=20"

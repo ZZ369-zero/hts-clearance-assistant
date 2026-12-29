@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美国 HTS 清关税金助手</title>
-    <link rel="stylesheet" href="./styles.css?v=20261229-live-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-live-3" />
   </head>
   <body>
     <div class="app-shell">
@@ -368,14 +368,14 @@
 
     <dialog id="originDialog" class="product-dialog" aria-labelledby="originTitle">
       <form method="dialog">
-        <header><h2 id="originTitle">选择原产国</h2><button aria-label="关闭" class="text-action">关闭</button></header>
+        <header><h2 id="originTitle">选择原产国</h2><button value="cancel" aria-label="关闭" class="text-action">关闭</button></header>
         <p>进口国为美国。请选择商品原产国，发货地可能与原产国不同。</p>
         <label for="originSelect">原产国或地区</label>
-        <select id="originSelect"><option value="CN">中国（CN）</option>
-          <optgroup label="待接入 · 暂不可试算"><option disabled>越南</option><option disabled>印度</option><option disabled>墨西哥</option><option disabled>加拿大</option></optgroup>
+        <select id="originSelect" name="origin"><option value="CN">中国（CN）</option>
+          <optgroup label="普通税率与附加条款查询"><option value="VN">越南（VN）</option><option value="IN">印度（IN）</option><option value="MX">墨西哥（MX）</option><option value="CA">加拿大（CA）</option></optgroup>
         </select>
-        <p>当前仅支持中国原产商品。其他原产地的附加税和优惠资格尚未核实。</p>
-        <button class="primary-button">确认</button>
+        <p>中国支持综合试算。其他原产地可查普通税率与相关条款，优惠资格、232 和双反需单独核对。</p>
+        <button value="apply" class="primary-button">确认</button>
       </form>
     </dialog>
     <dialog id="libraryDialog" class="product-dialog" aria-labelledby="libraryTitle">
@@ -386,6 +386,6 @@
       <div id="comparison"></div><div id="viewedList" class="library-list"></div>
     </dialog>
     <div role="status" id="actionMessage" class="action-message"></div>
-    <script src="./app.js?v=20261229-live-1" type="module"></script>
+    <script src="./app.js?v=20261229-live-3" type="module"></script>
   </body>
 </html>

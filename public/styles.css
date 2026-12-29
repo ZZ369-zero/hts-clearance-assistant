@@ -2582,3 +2582,8 @@ dd {
 
 .source-archive {grid-column:1/-1; color:var(--muted); font-size:14px}
 .source-archive summary {cursor:pointer; padding:10px 0; font-weight:700}
+
+.sync-meta details {overflow-wrap:anywhere;max-height:220px;overflow:auto}
+.sync-meta details p {margin:6px 0;padding:5px 0;border-bottom:1px solid var(--line)}
+.sync-meta summary {cursor:pointer;font-weight:650;color:var(--navy)}
+.rail-tabs .tab:disabled {cursor:default;opacity:.7}

@@ -9,7 +9,7 @@ export function dueScopes(manifest, now = Date.now()) {
   for (const [id, scope] of Object.entries(feedIds)) {
     const state = manifest.sources.find(s => s.id === id)?.state;
     const next = Date.parse(state?.nextSyncAt);
-    if (!Number.isFinite(next) || next <= now + 5 * 60000 || state.status === "error") scopes.add(scope);
+    if (!Number.isFinite(next) || next <= now + 5 * 60000 || state.status === "error" || state.detail?.retainedPreviousRows || state.detail?.retainedPreviousRules) scopes.add(scope);
   }
   return [...scopes];
 }

@@ -183,17 +183,21 @@ function buildTemporary122Rule(generatedAt) {
   };
 }
 
-function parseForcedLabor301Rules(text, options = {}) {
+export function parseForcedLabor301Rules(text, options = {}) {
   const generatedAt = options.generatedAt || new Date().toISOString();
   const normalized = String(text || "")
     .replace(/[‐‑‒–—]/g, "-")
     .replace(/\s+/g, " ")
     .trim();
-  const pattern = /\b(9903\.05\.\d{2})\s*:\s*Except for products described in headings\s+(.+?),\s*articles the product of\s+(.+?)\s+will be assessed an additional ad valorem (?:rate of duty|duty rate) of\s+(\d+(?:\.\d+)?)\s*%/gi;
+  const pattern = /^\b(9903\.05\.\d{2})\s*:\s*Except for products described in headings\s+(.+?),\s*articles the product of\s+(.+?)\s+will be assessed an additional ad valorem (?:rate of duty|duty rate) of\s+(\d+(?:\.\d+)?)\s*%/gi;
   const rules = [];
-  let match;
-  while ((match = pattern.exec(normalized))) {
+  for (const clause of normalized.split(/(?=\b9903\.05\.\d{2}\s*:)/i)) {
+    pattern.lastIndex = 0;
+    const match = pattern.exec(clause);
+    if (!match) continue;
     const [, code, exemptionsText, rawCountry, rawRate] = match;
+    // Conditional formulas must not be parsed as flat rates.
+    if (/\bwith an ad valorem|U\.S\. note|9903\./i.test(rawCountry)) continue;
     const country = cleanupCountry(rawCountry);
     const rate = Number(rawRate);
     if (!code || !country || !Number.isFinite(rate)) {
@@ -270,6 +274,7 @@ async function fetchFederalRegisterCandidates(fetchImpl, generatedAt, inheritedA
   const alerts = [];
   try {
     const response = await fetchImpl(FEDERAL_REGISTER_USTR_301_URL, {
+      signal: AbortSignal.timeout(25000),
       headers: {
         accept: "application/json",
         "user-agent": "hts-clearance-assistant-policy-monitor/1.0"
@@ -371,6 +376,7 @@ function buildForcedLaborChinaFallback(generatedAt) {
 
 async function fetchText(url, fetchImpl) {
   const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(25000),
     headers: {
       accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "user-agent": "hts-clearance-assistant-policy-monitor/1.0"

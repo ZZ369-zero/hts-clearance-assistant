@@ -1,3 +1,5 @@
+import { china301Note20gSeatingOverrides } from "./note20g.js";
+import { transfers } from "../public/hts-transfers.js";
 import { readFileSync } from "node:fs";
 import { isUsableChineseDescription } from "../public/description-helper.js";
 
@@ -24,13 +26,19 @@ export function inspectSources(manifest, now = Date.now()) {
     [JSON.stringify(chapter) !== JSON.stringify(read("chapters/99").value), !headings.size].filter(Boolean));
   const tariff = read("china-tariffs-301");
   const tariffMissing = tariff.entries.filter(r => !headings.has(r.chapter99) || !tariff.byHts[r.hts]?.includes(r.chapter99));
-  const gaps = rows.filter(r => {
-    const h = digits(r.htsno);
-    return [8,10].some(n => tariff.byHts[h.slice(0,n)]?.some(code => !r.additionalDutyCodes?.includes(code)));
-  });
-  record("chinaTariffs301", tariff.entries.length + " 条映射 · 与搜索结果有差异 " + gaps.length + " 行（含统计号排除）",
+  const exceptions = new Map(china301Note20gSeatingOverrides.flatMap(r => r.exclude.map(h => [h, r.code])));
+  const gaps = [], excluded = [];
+  for (const row of rows) {
+    const h = digits(row.htsno), skip = exceptions.get(h);
+    const actual = row.additionalDutyCodes || [];
+    const expected = [8,10].flatMap(n => tariff.byHts[h.slice(0,n)] || []);
+    if (skip && expected.includes(skip) && !actual.includes(skip)) excluded.push(row.htsno);
+    if ((skip && actual.includes(skip)) || expected.some(c => c !== skip && !actual.includes(c))) gaps.push(row.htsno);
+  }
+  record("chinaTariffs301", tariff.entries.length + " 条映射 · 注释 20(g) 列明例外 " + excluded.length + " 行 · 未解释差异 " + gaps.length + " 行",
     tariffMissing, absent(tariff.entries.map(r => r.hts)), gaps.length ? "需结合 Chapter 99 注释检查差异" : "");
-  checks.chinaTariffs301.differences = gaps.map(r => r.htsno);
+  checks.chinaTariffs301.differences = gaps;
+  checks.chinaTariffs301.excluded = excluded;
   const policy = read("policy-rules");
   const badDate = rule => !validDate(rule.effectiveFrom) || (rule.effectiveTo &&
     (!validDate(rule.effectiveTo) || Date.parse(rule.effectiveTo) <= Date.parse(rule.effectiveFrom)));
@@ -67,8 +75,11 @@ export function inspectSources(manifest, now = Date.now()) {
     cotton.rows.filter(r => !Number.isFinite(r.usdPerKg) || !Number.isFinite(r.centsPerKg) || r.usdPerKg < 0 ||
       Math.abs(r.centsPerKg / 100 - r.usdPerKg) > 0.0000001), absent(cotton.rows.map(r => r.hts)));
   const ad = read("adcvd"), ita = read("ita-cases");
-  record("adcvdOfficial", "仅检查 ACCESS 连通性 · ITA 已核验 " + ita.cases.length + " / " + ita.candidateCount + " 个候选案号",
+  const noHts = ita.withoutHts || [];
+  record("adcvdOfficial", "ITA 候选 " + ita.candidateCount + " 个 · 列有税号 " + ita.cases.length +
+    " 个 · 未列税号 " + noHts.length + " 个 · 未取得案件页 " + (ita.candidateCount - ita.cases.length - noHts.length) + " 个",
     ad.official?.error || !ad.official?.title ? ["access"] : [], [], "未验证所有案件状态和保证金率");
+  checks.adcvdOfficial.withoutHts = noHts.map(r => ({id:r.case, product:r.product}));
   const aliases = unique(ad.entries.filter(r => !prefixes.has(r.htsDigits) && r.htsAliases?.some(a => prefixes.has(a))).map(r=>r.htsDigits));
   record("adcvdLocal", "按原始编码及前缀核对 · 其中 " + aliases.length + " 项另有可查别名",
     ad.entries.filter(r => !r.caseNumbers?.length || !r.htsDigits), absent(ad.entries.map(r => r.htsDigits)));
@@ -82,5 +93,27 @@ export function inspectSources(manifest, now = Date.now()) {
   const translations = read("translations");
   record("translations", "英文原文与中文格式检查，不代表逐条人工审校",
     Object.entries(translations.values).filter(([key, text]) => !isUsableChineseDescription(text, key)));
+  // Same-parent numbers are research aids only, never duty or flag matches.
+  const children = new Map();
+  for (const row of rows) {
+    const h = digits(row.htsno);
+    if (h.length !== 10) continue;
+    const parent = h.slice(0, 8);
+    if (!children.has(parent)) children.set(parent, new Set());
+    children.get(parent).add(h);
+  }
+  for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
+    const audit = checks[id];
+    audit.review = audit.unmatched.map(code => ({
+      transfer: transfers.find(t => t.previous === code && t.current.every(h => prefixes.has(h))),
+      code, siblings: code.length === 10 ? [...(children.get(code.slice(0,8)) || [])] : [],
+      ...(id === "adcvdLocal" ? {cases: unique(ad.entries.filter(e=>e.htsDigits===code).flatMap(e=>e.caseNumbers))} : {})
+    }));
+  }
+  checks.policyRules.notices = policy.alerts.filter(a => a.severity === "info").map(a=>({title:a.message, url:a.sourceUrl, date:a.publicationDate}));
+  for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
+    const a = checks[id], n = a.review.filter(r => r.transfer).length;
+    if (n) a.summary += " · 已查明换号 " + n + " 项，适用范围待核";
+  }
   return checks;
 }

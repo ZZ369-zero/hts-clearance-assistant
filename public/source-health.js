@@ -31,7 +31,17 @@ export function sourceHealth(source, now = Date.now()) {
   const versionText = version && version.includes("T") ? version.slice(0, 10) : version;
   if (version && !detail.datasetDates && (!Number.isFinite(Date.parse(version)) || Date.parse(version) > now + 86400000)) notes.push("数据日期异常");
   if (status === "ok" && detail.count != null && !version) notes.push("未提供版本日期");
+  const issue = status === "error" ? "更新失败" : audit.invalid || detail.count === 0 ? "数据异常" :
+    ended ? "已截止" : retained ? "沿用旧版" : source.checkFailed ? "官方比对失败" :
+    expired && status !== "running" ? "检查超时" :
+    audit.differences?.length ? "规则差异" :
+    id === "translations" && (detail.failedThisRun || detail.pendingDescriptions) ? "译文待补" :
+    id === "policyRules" && audit.warning ? (audit.notices?.length ? "公告待核" : "来源待核") :
+    audit.unmatched?.length ? (audit.review?.every(r => r.transfer) ? "换号待核" : "编码待核") :
+    id === "adcvdOfficial" && audit.warning ? "案件待核" :
+    ["epaFlags","fdaFlags"].includes(id) && audit.warning ? "第三方数据" : "";
   return {
+    issue,
     status: status === "error" || audit.invalid || detail.count === 0 ? "error" : ended ? "expired" :
       status === "ok" && notes.length ? "warning" : status,
     notes: [...new Set(notes)].join(" · "),

@@ -19,7 +19,7 @@ for (const match of appSource.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";
 }
 assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
-appSource += `\n;globalThis.page = { state, els, api, loadPolicyRules, loadForcedLaborExemptions,
+appSource += `\n;globalThis.page = { state, els, api, changeOrigin, loadPolicyRules, loadForcedLaborExemptions,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
   calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
@@ -386,4 +386,21 @@ missingPurifier.fixture.missingHeading = false;
 await missingPurifier.page.loadUstrExclusionRows(true);
 assertPurifier(missingPurifier.page, await selectHts(missingPurifier.page, "8421390115"), true);
 
+{
+  const {page} = await openPage();
+  const row = await selectHts(page, "3923210095");
+  page.state.visibleRows = [row];
+  for (const [origin, code] of [["VN","9903.05.84"],["IN","9903.05.44"],["CA","9903.05.29"],["MX","9903.05.55"]]) {
+    await page.changeOrigin(origin);
+    assert(page.els.restrictionList.innerHTML.includes(code));
+    assert.doesNotMatch(page.els.restrictionList.innerHTML, /9903\.88|9903\.05\.31/);
+    assert.equal(page.els.combinedRate.textContent,"未试算");
+    assert.equal(page.els.calcTab.disabled,true);
+    assert.equal(page.state.currentResult,null);
+    assert.equal(page.els.additionalRate.value,"0");
+  }
+  await page.changeOrigin("CN");
+  assert.equal(page.els.calcTab.disabled,false);
+  assert.equal(page.els.surchargeRate.textContent,"12.5%");
+}
 console.log("USTR 301 UI checks passed: product confirmation, undo, exact scope, independent 12.5%/232 duties, extension, calculator, and refresh.");

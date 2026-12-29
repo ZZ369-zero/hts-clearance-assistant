@@ -1,7 +1,8 @@
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
-import { sourceHealth } from "./source-health.js?v=20261229-1";
+import { sourceHealth } from "./source-health.js?v=20261229-3";
+import { transferAlerts } from "./hts-transfers.js?v=1";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261228-2";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261229-3";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -86,7 +87,12 @@ const section122FallbackExclusionPrefixes = [
   "85419000"
 ];
 
+const originOptions = {
+  CN: ["中国", "China"], VN: ["越南", "Vietnam"], IN: ["印度", "India"],
+  MX: ["墨西哥", "Mexico"], CA: ["加拿大", "Canada"]
+};
 const state = {
+  origin: "CN",
   mode: "search",
   rows: [],
   visibleRows: [],
@@ -123,6 +129,7 @@ const state = {
 
 const library = readLibrary();
 const els = {
+  originSelect: document.querySelector("#originSelect"),
   originDialog: document.querySelector("#originDialog"),
   originButton: document.querySelector("#originButton"),
   idleOrigin: document.querySelector("#idleOrigin"),
@@ -981,9 +988,14 @@ function renderSyncStatus(data) {
   state.syncSources = data.sources || [];
   renderProductSources(state.selected);
   const sources = data.sources || [];
-  const count = status => sources.filter(source => sourceHealth(source).status === status).length;
-  const summary = [count("error") && count("error") + " 项异常", count("warning") && count("warning") + " 项待核",
-    count("expired") && count("expired") + " 项已截止"].filter(Boolean).join(" · ");
+  const counts = new Map();
+  for (const source of sources) {
+    const {issue, status} = sourceHealth(source);
+    const group = status === "error" ? "更新异常" : status === "expired" ? "已截止" :
+      status === "warning" ? (["检查超时","官方比对失败","沿用旧版","译文待补"].includes(issue) ? issue : "需核对") : "";
+    if (group) counts.set(group, (counts.get(group) || 0) + 1);
+  }
+  const summary = Array.from(counts, ([key, count]) => count + " 项" + key).join(" · ");
   els.syncAutoStatus.textContent = data.staticMode
     ? `快照 ${formatTime(data.serverTime)} · ${sources.length} 个来源 · ${summary || "未发现告警"}`
     : data.autoSync
@@ -1036,8 +1048,8 @@ function renderOfficialReview(review) {
 function renderSyncCard(source) {
   const stateInfo = source.state || {};
   const detail = stateInfo.detail || {};
-  const { status, notes, version, label } = sourceHealth(source);
-  const statusText = {
+  const { status, notes, version, label, issue } = sourceHealth(source);
+  const statusText = issue || {
     ok: "检查通过",
     expired: "已截止",
     warning: "待复核",
@@ -1056,7 +1068,16 @@ function renderSyncCard(source) {
   const translationText = source.id === "translations" ? renderTranslationSyncSummary(detail) : "";
   const audit = source.audit;
   const reviewCodes = [...(audit?.unmatched || []), ...(audit?.differences || [])];
-  const warningText = source.id === "adcvdOfficial" ? "仅检测网站能否访问" : "";
+  const warningText = source.id === "adcvdOfficial" ? "案件页核查不含保证金率" : "";
+  const research = audit?.review?.map(r => {
+    const link = r.transfer ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.transfer.url)}">USITC 换号 ↗</a> → ${escapeHtml(r.transfer.current.join(" / "))}` :
+      r.siblings?.length ? "同一子目，未确认对应关系（" + r.siblings.length + " 项）" : "未核实后续编码";
+    return `<p><b>${escapeHtml(r.code)}</b> · ${link} ${escapeHtml((r.cases || []).join(" / "))}</p>`;
+  }).join("");
+  const noHts = audit?.withoutHts?.filter(r=>/^[AC]-570-\d{3}$/.test(r.id)).map(r=>
+    `<p><a target="_blank" rel="noopener noreferrer" href="https://beta.trade.gov/adcvd?adcvdcase=${r.id}">${r.id} ↗</a> · ${escapeHtml(r.product)}</p>`).join("");
+  const notices = audit?.notices?.filter(n=>/^https:\/\/www\.federalregister\.gov\//.test(n.url)).map(n=>
+    `<p>${escapeHtml(n.date)} · <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(n.url)}">${escapeHtml(n.title)} ↗</a></p>`).join("");
   const extra = anomalyText || translationText || ruleStats || detail.release || warningText || detail.title || detail.effectiveNote || detail.mode || "";
 
   return `
@@ -1071,7 +1092,11 @@ function renderSyncCard(source) {
       <div class="sync-meta">
         <span>来源：${escapeHtml(source.sourceName || "--")}</span>
         ${audit ? `<span class="audit-note">${escapeHtml(audit.summary)}</span>` : ""}
-        ${reviewCodes.length ? `<details><summary>查看待核编码（${reviewCodes.length}）</summary><p>${escapeHtml(reviewCodes.join(" · "))}</p></details>` : ""}
+        ${reviewCodes.length ? `<details><summary>查看待核编码（${reviewCodes.length}）</summary>${research || escapeHtml(reviewCodes.join(" · "))}</details>` : ""}
+        ${noHts ? `<details><summary>官方未列税号的案件（${audit.withoutHts.length}）</summary>${noHts}</details>` : ""}
+        ${notices ? `<details><summary>查看需评估的公告</summary>${notices}</details>` : ""}
+        ${audit?.excluded?.length ? `<details><summary>查看注释 20(g) 例外</summary>${escapeHtml(audit.excluded.join(" · "))}</details>` : ""}
+        <span>上次成功获取：${escapeHtml(formatTime(stateInfo.lastSyncAt))}</span>
         <span>上次检查：${escapeHtml(formatTime(stateInfo.lastCheckedAt || stateInfo.lastSyncAt || detail.fetchedAt))}</span>
         ${version ? `<span>${label}：${escapeHtml(version)}</span>` : ""}
         ${notes ? `<span class="sync-warning">${escapeHtml(notes)}</span>` : ""}
@@ -1340,6 +1365,7 @@ function renderSearchGuide(hints) {
 }
 
 function renderAdditionalCodes(row) {
+  if (state.origin !== "CN") return "查看原产地条款";
   const section232Matches = getSection232WoodProductMatches(row);
   const rules = applyChapter99ExclusionRules(mergeAdditionalDutyRules([
     ...buildAdditionalDutyRules(row, {
@@ -1990,10 +2016,13 @@ function selectRow(index) {
   state.selected = row;
   renderRows(state.visibleRows);
   renderDetail(row);
+  if (state.origin !== "CN") return showOriginReference(row);
+  els.calcTab.disabled = false;
   updateFeeRuleMatches(row);
   applyRate(row);
-  loadAdditionalDuties(row);
+  const pending = loadAdditionalDuties(row);
   loadCottonAssessment(row);
+  return pending;
 }
 
 function renderDetail(row) {
@@ -2097,9 +2126,9 @@ function renderClassificationPath(row) {
 function renderProductSources(row) {
   if (!row) return;
   const links = state.syncSources || [];
-  els.productSources.innerHTML = `<p>中国原产 · 美国进口 · ${escapeHtml(els.releaseBadge.textContent)}</p>
+  els.productSources.innerHTML = `<p>${originOptions[state.origin][0]}原产 · 美国进口 · ${escapeHtml(els.releaseBadge.textContent)}</p>
     <a target="_blank" rel="noopener noreferrer" href="https://hts.usitc.gov/search?query=${encodeURIComponent(row.htsno)}">在 USITC 查看税号原文 ↗</a>` +
-    links.filter(s => s.id !== "translations" && s.id !== "adcvdOfficial" && sourceHealth(s).status !== "expired").map(s => {
+    links.filter(s => (state.origin === "CN" || ["htsStatus","chapter99","policyRules","fdaFlags","epaFlags"].includes(s.id)) && s.id !== "translations" && s.id !== "adcvdOfficial" && sourceHealth(s).status !== "expired").map(s => {
       const info = sourceHealth(s);
       const url = s.state?.detail?.sourceUrl || s.url || "";
       const name = escapeHtml(s.sourceName || s.name);
@@ -2116,9 +2145,13 @@ function finishProduct(row, adItems, rules = []) {
   els.combinedRate.textContent = combined;
   els.combinedUnit.textContent = unit;
   els.adMatches.innerHTML = adItems.join("") || '<span>AD/CVD · 未匹配案件，仍需核对商品范围</span>';
+  const transfers = transferAlerts(row.htsno, state.syncSources);
+  for (const entry of transfers) {
+    els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a></p>`;
+  }
   const pending = rules.some(rule => rule.ustrProductCondition?.available && !rule.exclusionApplies);
   const excluded = rules.filter(rule => rule.exclusionApplies || rule.exempt).map(rule => rule.code);
-  const risks = [state.dutyError ? "附加税数据不全" : "", pending ? "产品排除待确认" : "",
+  const risks = [transfers.length ? "旧税号关联待核" : "", state.dutyError ? "附加税数据不全" : "", pending ? "产品排除待确认" : "",
     excluded.length ? `${excluded.length} 项已排除` : "", state.adAlert ? "AD/CVD 待核" : "",
     !state.epaFlags || !state.fdaFlags ? "监管标记未完整加载" : "",
     state.certificationMatches.length ? `监管提示 ${state.certificationMatches.length} 项` : ""].filter(Boolean);
@@ -2177,9 +2210,69 @@ function populateLibrary() {
   els.clearViewed.disabled = !library.viewed.length;
 }
 
-function bindProductActions() {
+async function showOriginReference(row) {
+  const request = ++state.additionalDutyRequestId;
+  const [zh, country] = originOptions[state.origin];
+  state.currentResult = null;
+  state.additionalDutyBreakdown = [];
+  state.dutyPending = false;
+  els.copyProduct.disabled = true;
+  els.surchargeRate.textContent = "待确认";
+  els.combinedRate.textContent = "未试算";
+  els.combinedUnit.textContent = "";
+  els.riskSummary.textContent = "须另核优惠资格、232 适用范围和商品排除条件。";
+  els.adMatches.textContent = "尚未接入" + zh + "的 AD/CVD 案件。";
+  els.surchargeBreakdown.textContent = "普通税率按 Column 1 General 展示，尚未判定优惠税率或附加税。";
+  els.restrictionList.textContent = "正在核对原产地条款…";
+  els.additionalDutyList.textContent = "";
+  clearEstimate("当前原产地仅供查阅");
+  const rule = getPolicyRules().find(r => r.country === country && r.policyType === "forcedLabor" &&
+    r.status === "active" && isPolicyActive(r) && /^9903\.05\.\d{2}$/.test(r.code));
+  const chapter = await loadStaticData("chapter99.json").catch(() => null);
+  if (request !== state.additionalDutyRequestId || row !== state.selected) return;
+  const entry = chapter?.value?.find(item => item.htsno === rule?.code);
+  const text = entry?.descriptionEn || entry?.description || "";
+  const verified = rule && entry && text.includes("product of " + country + ",") &&
+    Number(entry.general?.match(/\+\s*([\d.]+)%\s*$/)?.[1]) === rule.rate;
+  els.restrictionList.innerHTML = verified ?
+    `<div class="estimate-notice"><b>${zh} · 新301 · ${escapeHtml(rule.code)} · 条款税率 ${rule.rate}%</b>
+    <p>未判定本商品是否适用。请核对排除条款 ${escapeHtml(rule.exemptionsText)} 及生效日期。</p>
+    <a href="https://hts.usitc.gov/search?query=${rule.code}" target="_blank" rel="noopener noreferrer">查阅 USITC 原文 ↗</a></div>`
+    : "未取得一致的政策与税表记录，请核对最新官方原文。";
+}
+
+function changeOrigin(code) {
+  if (!Object.hasOwn(originOptions, code) || code === state.origin) return;
+  state.origin = code;
+  state.additionalDutyRequestId++;
+  state.cottonAssessmentRequestId++;
+  resetProductInputs();
+  const china = code === "CN";
   for (const button of [els.idleOrigin, els.originButton]) {
-    button.addEventListener("click", () => els.originDialog.showModal());
+    button.textContent = originOptions[code][0] + " → 美国 ▾";
+    button.setAttribute("aria-label", "选择原产国，当前" + originOptions[code][0] + "，进口美国");
+  }
+  els.calcTab.disabled = !china;
+  els.calcTab.textContent = china ? "税费试算" : "仅支持查阅";
+  els.manualCalc.classList.toggle("hidden", !china);
+  els.favoriteProduct.classList.toggle("hidden", !china);
+  els.copyProduct.classList.toggle("hidden", !china);
+  const index = state.visibleRows.indexOf(state.selected);
+  if (index >= 0) return selectRow(index);
+  if (state.visibleRows.length) renderRows(state.visibleRows);
+  renderDetail(null);
+}
+
+function bindProductActions() {
+  els.originDialog.addEventListener("close", () => {
+    if (els.originDialog.returnValue === "apply") changeOrigin(els.originSelect.value);
+  });
+  for (const button of [els.idleOrigin, els.originButton]) {
+    button.addEventListener("click", () => {
+      els.originDialog.returnValue = "";
+      els.originSelect.value = state.origin;
+      els.originDialog.showModal();
+    });
   }
   els.favoriteProduct.addEventListener("click", () => {
     const code = state.selected?.htsno;
@@ -2268,6 +2361,7 @@ function renderCertificationItem(match, index) {
 }
 
 async function loadAdditionalDuties(row) {
+  if (state.origin !== "CN") return showOriginReference(row);
   const requestId = ++state.additionalDutyRequestId;
   state.dutyPending = true;
   state.currentResult = null;
@@ -2985,7 +3079,7 @@ function renderAdCvdRestrictionItem(match) {
         <button class="help-dot" type="button" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">?</button>
       </div>
       ${match.itaCheckedAt ? `<small class="adcvd-scope">
-        ITA · ${match.retained ? "沿用旧记录" : "税号列名"} · ${escapeHtml(String(match.itaCheckedAt).slice(0, 10))}
+        ITA · ${match.retained ? "沿用旧记录" : match.matchLength === 8 ? "八位子目提示" : "十位税号列名"} · ${escapeHtml(String(match.itaCheckedAt).slice(0, 10))}
         <a href="https://beta.trade.gov/adcvd?adcvdcase=${encodeURIComponent(cases)}" target="_blank" rel="noopener noreferrer">核对案件原文 ↗</a>
         <br>${escapeHtml(match.reason)}
       </small>` : ""}

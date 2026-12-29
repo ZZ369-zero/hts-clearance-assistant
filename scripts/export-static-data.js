@@ -1,3 +1,4 @@
+import { refreshGroup } from "./sync-isolation.js";
 import { inspectSources } from "./source-integrity.js";
 import { policyKeys, updateReview } from "./official-review.js";
 import { execFile, spawn } from "node:child_process";
@@ -94,14 +95,7 @@ const sourceLabels = {
 
 const section232WoodProductsSourceUrl = "https://content.govdelivery.com/accounts/USDHSCBP/bulletins/3f69699";
 
-const china301Note20gSeatingOverrides = [
-  { prefix: "94016140", code: "9903.88.04", exclude: ["9401614001"], sentinel: "9401614011" },
-  { prefix: "94016960", code: "9903.88.04", exclude: ["9401696001"], sentinel: "9401696011" },
-  { prefix: "94017100", code: "9903.88.04", exclude: ["9401710001", "9401710005", "9401710006", "9401710007"], sentinel: "9401710011" },
-  { prefix: "94017900", code: "9903.88.04", exclude: ["9401790001", "9401790002", "9401790003", "9401790004"], sentinel: "9401790011" },
-  { prefix: "94018020", code: "9903.88.04", exclude: ["9401802001"], sentinel: "9401802011" },
-  { prefix: "94018040", code: "9903.88.04", exclude: ["9401804001"], sentinel: "9401804006" }
-];
+import { china301Note20gSeatingOverrides } from "./note20g.js";
 
 const section232WoodProductEntries = [
   ...[
@@ -202,41 +196,45 @@ async function main() {
     });
     console.log(`Static export scope: ${selected.join(", ")}`);
 
-    if (selected.includes("hts")) {
-      await exportHts(manifest);
+    const feeds = {
+      hts: [exportHts, "chapters", "hts-search-index.json", "chapter99.json", "china-tariffs-301.json"],
+      policyRules: [exportPolicyRules, "policy-rules.json"],
+      forcedLabor301: [exportForcedLabor301, "forced-labor-301.json"],
+      forcedLaborExemptions: [exportForcedLaborExemptions, "forced-labor-exemptions.json"],
+      section122: [exportSection122, "section122-exclusions.json"],
+      section232: [exportSection232, "section232.json", "section232-vehicle-parts.json"],
+      cotton: [exportCotton, "cotton.json"],
+      adcvd: [exportAdCvd, "adcvd.json"],
+      epaFlags: [exportEpaFlags, "epa-flags.json"],
+      fdaFlags: [exportFdaFlags, "fda-flags.json"],
+      translations: [exportTranslations, "translations.json"]
+    };
+    for (const [name, [refresh, ...files]] of Object.entries(feeds)) {
+      if (!selected.includes(name)) continue;
+      const ids = syncSourceConfig[name].ids;
+      const error = await refreshGroup({ root: dataDir, files, manifest, refresh,
+        validate(next) {
+          for (const [key, count] of Object.entries(previousCounts)) {
+            if (count > 0 && next.counts[key] < count * 0.8) throw Error("Unexpected drop over 20% in " + key);
+          }
+          if (name === "hts" && (!next.release?.description || manifest.chapters.some(([old]) =>
+            !next.chapters.some(([current]) => current === old))))
+            throw Error("Missing release or incomplete HTS chapters");
+          if (name === "adcvd" && next.sources.find(s => s.id === "adcvdOfficial")?.state.status === "error")
+            throw Error("ACCESS site unavailable");
+        }
+      });
+      if (error) {
+        console.warn("::warning::" + name + " failed twice, retaining previous snapshot");
+        for (const id of ids) {
+          const source = manifest.sources.find(s => s.id === id);
+          if (!source?.state?.lastSyncAt) throw error;
+          Object.assign(source.state, { status: "error", message: "两次更新失败，沿用上次数据，下轮重试" });
+        }
+      }
     }
-    if (selected.includes("policyRules")) {
-      await exportPolicyRules(manifest);
-    }
-    if (selected.includes("forcedLabor301")) {
-      await exportForcedLabor301(manifest);
-    }
-    if (selected.includes("forcedLaborExemptions")) {
-      await exportForcedLaborExemptions(manifest);
-    }
-    if (selected.includes("section122")) {
-      await exportSection122(manifest);
-    }
-    if (selected.includes("section232")) {
-      await exportSection232(manifest);
-    }
-    if (selected.includes("cotton")) {
-      await exportCotton(manifest);
-    }
-    if (selected.includes("adcvd")) {
-      await exportAdCvd(manifest);
-    }
-    if (selected.includes("epaFlags")) {
-      await exportEpaFlags(manifest);
-    }
-    if (selected.includes("fdaFlags")) {
-      await exportFdaFlags(manifest);
-    }
-    if (selected.includes("translations")) {
-      await exportTranslations(manifest);
-    }
-
     if (selected.some(name => name !== "translations")) await updateReview(selected, previousPolicies);
+    manifest.failedSources = manifest.sources.filter(s => s.state.status === "error").map(s => s.id);
     manifest.generatedAt = now;
     manifest.staticMode = true;
     manifest.scope = selected;
@@ -280,6 +278,7 @@ async function exportHts(manifest) {
   for (const [chapter] of manifest.chapters) {
     const data = await fetchJson(`/api/chapter?chapter=${encodeURIComponent(chapter)}&refresh=1`);
     const rows = data.value || [];
+    if (!Array.isArray(rows) || !rows.length) throw Error("Empty HTS chapter " + chapter);
     mergeChinaTariffs301IntoRows(rows, chinaTariffs301Map, chinaTariffs301Diagnostics);
     totalRows += rows.length;
     await writeJson(path.join(chaptersDir, `${chapter}.json`), data);
@@ -711,6 +710,8 @@ async function exportPolicyRules(manifest) {
     }
     throw error;
   });
+  if (!data.sources?.some(s => s.status === "ok" && s.detail?.chinaCode === "9903.05.31"))
+    throw Error("CBP guidance unavailable or missing China rule");
   await writeJson(path.join(dataDir, "policy-rules.json"), data);
   manifest.counts = { ...(manifest.counts || {}), policyRuleRows: data.rules?.length || 0 };
   setSourceState(manifest, "policyRules", {
@@ -1145,7 +1146,7 @@ function mergeSources(existing, selected, counts) {
           message: preserveNonOkStatus ? existingState.message || "Static snapshot needs review" : "Static snapshot updated",
           lastCheckedAt: now,
           lastSyncAt: existingState.lastSyncAt || existingDetail.fetchedAt || "",
-          nextSyncAt: new Date(Date.now() + config.minutes * 60 * 1000).toISOString(),
+          nextSyncAt: new Date(Date.now() + (existingState.status === "error" ? 30 : config.minutes) * 60 * 1000).toISOString(),
           detail: {
             ...existingDetail,
             count: existingDetail.count ?? countForSource(id, counts)
@@ -1322,6 +1323,7 @@ async function waitForServer() {
 
 async function fetchJson(route) {
   const response = await fetch(`${baseUrl}${route}`, {
+    signal: AbortSignal.timeout(route.startsWith("/api/status") ? 30000 : 90000),
     headers: { accept: "application/json" }
   });
   const text = await response.text();
@@ -1332,7 +1334,7 @@ async function fetchJson(route) {
     throw new Error(`Invalid JSON from ${route}: ${text.slice(0, 120)}`);
   }
   if (!response.ok) {
-    throw new Error(data.error || `${route} failed with ${response.status}`);
+    throw new Error(`${route} HTTP ${response.status}: ${data.detail || data.error || "unknown"}`);
   }
   return data;
 }

@@ -27,12 +27,18 @@ def parse_case(case, html):
     if len(headers) < 3 or headers[:2] != ["Case #" + case, "China"]:
         raise ValueError("case or country not verified")
     cells = re.findall(r'class="hts-item">([^<]+)', html)
-    codes = sorted({re.sub(r"\D", "", number) for number in cells
-                    if re.fullmatch(r"\s*\d{4}\.\d{2}\.\d{2}\.?\d{2}\s*", number)})
-    if not codes:
-        raise ValueError("no ten-digit numbers in HTS table")
-    return {"case": case, "product": headers[2], "codes": codes, "url": ITA + case,
-            "checkedAt": datetime.now(timezone.utc).isoformat(), "unparsed": len(cells) - len(codes)}
+    numbers = [re.sub(r"\D", "", n) for n in cells
+               if re.fullmatch(r"\s*\d{4}\.\d{2}\.\d{2}(?:\.?\d{2})?\s*", n)]
+    record = {"case": case, "product": headers[2], "url": ITA + case,
+              "checkedAt": datetime.now(timezone.utc).isoformat(),
+              "codes": sorted({n for n in numbers if len(n) == 10}),
+              "prefixes": sorted({n for n in numbers if len(n) == 8}),
+              "unparsed": len(cells) - len(numbers)}
+    if not numbers:
+        if cells or not re.search(r'HTS Numbers</h2>.{0,600}?No data is available to display\.', html, re.S):
+            raise ValueError("unrecognized ITA HTS table")
+        record["noHts"] = True
+    return record
 
 
 def collect(case):
@@ -47,6 +53,7 @@ def main():
     oldfile = DATA / "ita-cases.json"
     old = json.loads(oldfile.read_text(encoding="utf8")) if oldfile.exists() else {}
     cases = {item["case"]: item for item in old.get("cases", [])}
+    pending = {r["case"]: r for r in old.get("withoutHts", [])}
     entries = json.loads((DATA / "adcvd.json").read_text(encoding="utf8"))["entries"]
     seed = {n for entry in entries for n in entry["caseNumbers"] if CASE.fullmatch(n)}
     params = {"conditions[agencies][]": "international-trade-administration",
@@ -62,11 +69,12 @@ def main():
     except Exception:
         discovery_error = True
     previous = {code for code in old.get("attempts", {}) if CASE.fullmatch(code)}
-    candidates = seed | set(notices) | set(cases) | previous
+    candidates = seed | set(notices) | set(cases) | set(pending) | previous
     queue = sorted(candidates, key=lambda code: (cases.get(code, {}).get("checkedAt", ""), code))
     # Rotate on scheduled exports. A failed lookup must not starve later cases.
     if "--initial" not in sys.argv:
-        queue = sorted(queue, key=lambda code: (old.get("attempts", {}).get(code, ""), code))[:32]
+        queue = sorted(queue, key=lambda code: (code in cases or code in pending,
+            old.get("attempts", {}).get(code, ""), code))[:32]
     attempts = old.get("attempts", {})
     failed = {}
     started = datetime.now(timezone.utc).isoformat()
@@ -76,15 +84,23 @@ def main():
             attempts[code] = started
             if "error" in record:
                 failed[code] = record["error"]
+                if code in pending:
+                    pending[code]["retained"] = True
                 if code in cases:
                     cases[code]["retained"] = True
             else:
                 notice = notices.get(code) or cases.get(code, {}).get("notice")
                 if notice:
                     record["notice"] = notice
-                cases[code] = record
+                if record.get("noHts"):
+                    pending[code] = record
+                    cases.pop(code, None)
+                else:
+                    pending.pop(code, None)
+                    cases[code] = record
     snapshot = {"checkedAt": started, "source": ITA, "discoveryError": discovery_error,
                 "baseCount": len(seed), "candidateCount": len(candidates), "attempts": attempts,
+                "withoutHts": [pending[k] for k in sorted(pending)],
                 "attempted": len(queue), "failed": failed, "cases": [cases[k] for k in sorted(cases)]}
     if not cases:
         raise RuntimeError("no verified ITA case pages")

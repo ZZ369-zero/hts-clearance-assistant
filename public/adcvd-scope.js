@@ -25,7 +25,7 @@ export function withAdCvdScopeUpdates(entries) {
   return [...otherEntries, artistCanvas];
 }
 
-// Add exact ten-digit ITA matches only. Dataset-level matches remain advisory.
+// Eight-digit listings prompt a scope check, never a ten-digit match.
 export function addItaCases(input, local, snapshot) {
   const digits = String(input).replace(/\D/g, "");
   if (!/^\d{10}$/.test(digits) || !snapshot?.cases?.length) return local;
@@ -33,15 +33,18 @@ export function addItaCases(input, local, snapshot) {
   const additions = [];
   for (const record of snapshot.cases) {
     const id = record.case;
-    if (!/^[AC]-570-\d{3}$/.test(id) || seen.has(id) || !record.codes.includes(digits)) continue;
+    if (!/^[AC]-570-\d{3}$/.test(id) || seen.has(id)) continue;
+    const exact = record.codes.includes(digits);
+    if (!exact && !record.prefixes?.includes(digits.slice(0, 8))) continue;
     seen.add(id);
-    const code = digits.replace(/^(\d{4})(\d{2})(\d{4})$/, "$1.$2.$3");
+    const key = exact ? digits : digits.slice(0, 8);
+    const code = key.replace(/^(\d{4})(\d{2})(\d+)$/, "$1.$2.$3");
     additions.push({
-      htsCode: code, htsDigits: digits, matchedHts: code, matchedHtsDigits: digits,
-      matchType: "exact", matchLength: 10, productZh: "", productEn: record.product,
+      htsCode: code, htsDigits: key, matchedHts: code, matchedHtsDigits: key,
+      matchType: exact ? "exact" : "prefix", matchLength: key.length, productZh: "", productEn: record.product,
       caseNumbers: [id], orderTypes: [id.startsWith("A") ? "AD" : "CVD"],
       itaCheckedAt: record.checkedAt, retained: Boolean(record.retained),
-      reason: "美国商务部 ITA 案件页列有该税号。须按案令状态、原产地和书面商品范围复核，不自动加税。"
+      reason: (exact ? "美国商务部 ITA 案件页列有该税号。" : "仅命中 ITA 八位子目，未核实具体十位税号。") + "须按案令状态、原产地和书面商品范围复核，不自动加税。"
     });
   }
   return [...local, ...additions];

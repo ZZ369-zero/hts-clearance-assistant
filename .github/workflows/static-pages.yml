@@ -127,6 +127,19 @@ jobs:
             node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}"
           }
 
+      - name: Report retained data
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, appendFileSync } from "node:fs";
+          const manifest = JSON.parse(readFileSync("public/data/manifest.json"));
+          const failed = manifest.failedSources || [];
+          if (failed.length) {
+            const message = "Refresh failed, previous data retained for " + failed.join(", ");
+            console.warn("::warning::" + message);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
+          }
+          JS
+
       - name: Install GitHub Copilot CLI
         if: github.event_name != 'push' && (contains(steps.scope.outputs.scope, 'translations') || steps.scope.outputs.scope == 'all')
         run: npm install -g @github/copilot@1.0.78 --no-audit --no-fund
@@ -262,6 +275,14 @@ jobs:
             fi
           fi
 
+      - name: Catch up overdue feeds after scheduled translation checkpoints
+        if: github.event_name == 'schedule' && steps.scope.outputs.scope == 'translations'
+        shell: bash
+        run: |
+          if node -e 'let m=require("./public/data/manifest.json");process.exit(m.sources.some(s=>s.id!=="translations" && Date.parse(s.state.nextSyncAt)<=Date.now())?0:1)'; then
+            node scripts/export-static-data.js --scope "$(node scripts/due-sources.js)"
+          fi
+
       - name: Run description translation checks
         run: npm run check:descriptions
 
@@ -273,6 +294,9 @@ jobs:
 
       - name: Run certification rule checks
         run: npm run check:certifications
+
+      - name: Test feed isolation and rollback
+        run: npm run check:sync
 
       - name: Run policy sentinel checks
         run: npm run check:policy-sentinel

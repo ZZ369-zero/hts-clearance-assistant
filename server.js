@@ -1840,6 +1840,7 @@ async function usitcJson(endpoint, key, ttlMs, force = false) {
   }
 
   const response = await fetch(`${HTS_API_BASE}${endpoint}`, {
+    signal: AbortSignal.timeout(endpoint === "currentRelease" ? 25000 : 65000),
     headers: {
       accept: "application/json,text/plain,*/*",
       "user-agent": "HTS-Clearance-Assistant/0.1"

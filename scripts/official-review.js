@@ -84,7 +84,7 @@ export async function updateReview(selected, before = {}, useExisting = false) {
   }
   if (selected.includes("adcvd")) await check("adcvd", async () => {
     const data = useExisting ? await read("ita-cases") : await python("collect-ita-cases.py");
-    if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !r.codes?.length)) throw Error("invalid ITA cases");
+    if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !(r.codes?.length || r.prefixes?.length))) throw Error("invalid ITA cases");
     if (!useExisting) await write("ita-cases", data);
     const base = new Set((await read("adcvd")).entries.flatMap(row => row.caseNumbers));
     const newCases = data.cases.filter(row => !base.has(row.case)).length;
@@ -93,9 +93,10 @@ export async function updateReview(selected, before = {}, useExisting = false) {
     const matched = pairs.filter(code => searchable.has(code)).length;
     const retained = data.cases.filter(row => row.retained).length;
     return { checkedAt: data.checkedAt, url: "https://access.trade.gov/adcvd", partial: true, count: data.cases.length,
-      text: "ITA 逐案核对 " + data.cases.length + " 个案号，含基础库外 " + newCases +
-        " 个。候选 " + data.candidateCount + " 个，最近轮查 " + data.attempted + " 个，未能核实十位税号 " +
-        Object.keys(data.failed).length + " 个，沿用旧记录 " + retained + " 个。共 " + pairs.length + " 条案号与税号关联，其中 " + matched + " 条可在本次 HTS 索引精确匹配。仅作范围复核。" +
+      text: "ITA 列有税号 " + data.cases.length + " 个案号（其中仅八位子目 " + data.cases.filter(r=>!r.codes.length).length +
+        " 个，基础库以外 " + newCases + " 个），另有 " + (data.withoutHts || []).length + " 个案件页未列税号。候选 " +
+        data.candidateCount + " 个，最近轮查 " + data.attempted + " 个，访问或解析失败 " + Object.keys(data.failed).length +
+        " 个，沿用旧记录 " + retained + " 个。十位税号共 " + pairs.length + " 条案号与税号关联，其中 " + matched + " 条可在本次 HTS 索引精确匹配。仅作范围复核。" +
         (data.discoveryError ? " 联邦公报发现新案失败。" : "") };
   });
   if (selected.includes("section122")) await check("section122", async () => {
@@ -131,11 +132,19 @@ export async function updateReview(selected, before = {}, useExisting = false) {
   for (const [key, pages] of Object.entries(references)) {
     if (!selected.includes(key)) continue;
     await check(key, async prior => {
-      const sources = await Promise.all(pages.map(guidance));
+      let sources, fallback = false;
+      try {
+        sources = await Promise.all(pages.map(guidance));
+      } catch (error) {
+        if (key !== "fdaFlags") throw error;
+        console.warn("FDA HTML reference unavailable, checking FDA manual:", error.message);
+        sources = [await python("fda-reference.py")];
+        fallback = true;
+      }
       const changed = sources.some(item => prior.sources?.some(a => a.url === item.url && a.digest !== item.digest));
       const changedAt = changed ? now : prior.changedAt;
-      return { sources, changedAt, url: sources[0].url, partial: true,
-        text: "已检查 " + sources.length + " 个官方说明页。HTS 标记仍来自 CustomsInfo，未由官方逐码核实。" +
+      return { sources, fallback, changedAt, url: sources[0].url, partial: true,
+        text: (fallback ? "FDA 网页不可用，已核对官方操作手册中的 FD 标记。" : "已检查 " + sources.length + " 个官方说明页。") + "HTS 标记来自 CustomsInfo，未由官方逐码核实。" +
           (changedAt ? " 说明页于 " + changedAt.slice(0,10) + " 检测到更新，请复核。" : "") };
     });
   }

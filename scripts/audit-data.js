@@ -78,9 +78,11 @@ assert.equal(new Set(ita.cases.map(r => r.case)).size, ita.cases.length);
 assert(ita.cases.length > 0 && ita.candidateCount >= ita.cases.length);
 for (const record of ita.cases) {
   assert.match(record.case, /^[AC]-570-\d{3}$/);
-  assert(record.codes.length && record.codes.every(code => /^\d{10}$/.test(code)));
+  assert(record.codes.length || record.prefixes?.length);
+  assert((record.prefixes || []).every(code => /^\d{8}$/.test(code)));
+  assert(record.codes.every(code => /^\d{10}$/.test(code)));
 }
-const sample = ita.cases[0];
+const sample = ita.cases.find(r => r.codes.length);
 const exact = addItaCases(sample.codes[0], [], ita);
 assert(exact.some(row => row.caseNumbers.includes(sample.case)));
 assert.deepEqual(addItaCases(sample.codes[0], exact, ita), exact, "Duplicate ITA cases");
