@@ -245,6 +245,17 @@ await selectHts(itaPage, "4412100500");
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=A-570-211/);
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=C-570-212/);
 assert.equal(itaPage.els.adCvdRate.value, "0");
+if (official.withoutHts.some(r=>r.id==="C-570-233" && r.notice?.codes.includes("8414801615"))) {
+  await selectHts(itaPage,"8414801615");
+  assert.match(itaPage.els.adMatches.innerHTML,/C-570-233/);
+  assert.match(itaPage.els.adMatches.innerHTML,/2026-20165/);
+  assert.equal(itaPage.els.adCvdRate.value,"0");
+}
+for (const row of (official.scopeRows || []).filter(x=>x.type==="exclusion")) {
+  const hit = (await itaPage.api("/api/adcvd?hts="+row.code)).value.filter(x=>x.caseNumbers.includes(row.id));
+  assert.equal(hit.length,1);
+  assert.equal(hit[0].evidence,"exclusion");
+}
 const broad = await itaPage.api("/api/adcvd?hts=44121005");
 assert.ok(!broad.value.some(row => row.itaCheckedAt), "don't widen ten-digit ITA matches");
 console.log("Official review, AD/CVD matching and manual-only rate tests passed.");

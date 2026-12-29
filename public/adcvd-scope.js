@@ -1,4 +1,5 @@
-import { noticeMatches } from "./notice-hts.js?v=20261230-1";
+import { noticeMatches } from "./notice-hts.js?v=20261230-4";
+import { scopeEvidence } from "./adcvd-evidence.js?v=20261230-4";
 // ITA lists the old number under HTS Numbers and both successors in Scope of the Order.
 // https://beta.trade.gov/adcvd?adcvdcase=A-570-899
 // https://www.usitc.gov/tariff_affairs/documents/484%28f%29_committee_changes_for_january_1_2025-final.pdf#page=13
@@ -26,27 +27,55 @@ export function withAdCvdScopeUpdates(entries) {
   return [...otherEntries, artistCanvas];
 }
 
-// Eight-digit listings prompt a scope check, never a ten-digit match.
+// Ten-digit lookups merge by case number. Keep AD and CVD separate and show
+// which evidence matched. No listed rate or automatic duty is inferred here.
+const caseId = /^[AC]-570-\d{3}$/;
+const order = id=>id.startsWith("A") ? "AD" : "CVD";
+const formatCode = code=>code.replace(/^(\d{4})(\d{2})(\d+)$/, "$1.$2.$3");
+
 export function addItaCases(input, local, snapshot) {
   const digits = String(input).replace(/\D/g, "");
-  if (!/^\d{10}$/.test(digits) || !Array.isArray(snapshot?.cases)) return local;
-  const seen = new Set(local.flatMap(row => row.caseNumbers || []));
-  const additions = [];
-  for (const record of snapshot.cases) {
+  if (!/^\d{10}$/.test(digits)) return local;
+  const matches = new Map();
+  const other = [];
+  for (const entry of local) {
+    const ids = entry.caseNumbers || [];
+    if (!ids.length || !ids.every(id=>caseId.test(id))) { other.push(entry); continue; }
+    for (const id of ids) {
+      const prior = matches.get(id);
+      if (prior && (prior.matchLength || 0) >= (entry.matchLength || 0)) continue;
+      matches.set(id, {...entry, caseNumbers:[id], orderTypes:[order(id)]});
+    }
+  }
+  for (const record of snapshot?.cases || []) {
     const id = record.case;
-    if (!/^[AC]-570-\d{3}$/.test(id) || seen.has(id)) continue;
-    const exact = record.codes.includes(digits);
-    if (!exact && !record.prefixes?.includes(digits.slice(0, 8))) continue;
-    seen.add(id);
-    const key = exact ? digits : digits.slice(0, 8);
-    const code = key.replace(/^(\d{4})(\d{2})(\d+)$/, "$1.$2.$3");
-    additions.push({
-      htsCode: code, htsDigits: key, matchedHts: code, matchedHtsDigits: key,
-      matchType: exact ? "exact" : "prefix", matchLength: key.length, productZh: "", productEn: record.product,
-      caseNumbers: [id], orderTypes: [id.startsWith("A") ? "AD" : "CVD"],
-      itaCheckedAt: record.checkedAt, retained: Boolean(record.retained),
-      reason: (exact ? "美国商务部 ITA 案件页列有该税号。" : "仅命中 ITA 八位子目，未核实具体十位税号。") + "须按案令状态、原产地和书面商品范围复核，不自动加税。"
+    if (!caseId.test(id)) continue;
+    const previous = matches.get(id);
+    const scope = scopeEvidence(record, digits);
+    const exact = record.codes?.includes(digits);
+    const prefix = record.prefixes?.includes(digits.slice(0,8));
+    if (!exact && !prefix && !scope) {
+      if (previous && record.retained) previous.retained = true;
+      continue;
+    }
+    const type = scope?.type || (exact ? "exact" : "prefix");
+    const reason = scope?.reason || (exact ? "ITA 税号表列有该十位号。" : "仅命中 ITA 八位子目，未核实具体十位税号。");
+    const key = type==="prefix" ? digits.slice(0,8) : digits;
+    const code = formatCode(key);
+    const canvas = id==="A-570-899" && previous?.htsDigits==="3921190000";
+    const keepLocal = canvas || (type==="prefix" && previous?.matchLength > key.length);
+    matches.set(id, {
+      ...(keepLocal ? previous : {htsCode:code, htsDigits:key, matchedHts:code, matchedHtsDigits:key,
+        matchType:type, matchLength:key.length}),
+      productZh:previous?.productZh || "", productEn:record.product || previous?.productEn,
+      caseNumbers:[id], orderTypes:[order(id)], evidence:type,
+      itaCheckedAt:record.checkedAt, retained:Boolean(record.retained),
+      reason:canvas ? previous.reason : reason + " 未自动计税。"
     });
   }
-  return [...local, ...additions, ...noticeMatches(digits, snapshot, seen)];
+  for (const entry of noticeMatches(digits,snapshot,new Set())) {
+    const id = entry.caseNumbers[0];
+    matches.set(id,entry);
+  }
+  return [...matches.values(),...other];
 }

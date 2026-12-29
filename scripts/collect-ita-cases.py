@@ -1,6 +1,7 @@
 """Collect ITA HTS candidates. Never convert listed HTS numbers to duty rates."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 from html import unescape
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -13,13 +14,66 @@ import time
 DATA = Path(__file__).resolve().parents[1] / "public" / "data"
 ITA = "https://beta.trade.gov/adcvd?adcvdcase="
 FR = "https://www.federalregister.gov/api/v1/documents.json?"
-CASE = re.compile(r"[AC]-570-\d{3}")
+CASE = re.compile(r"\b[AC]-570-\d{3}\b")
 
 
 def fetch(url):
     req = Request(url, headers={"User-Agent": "HTS-Clearance-Assistant/1.0"})
     with urlopen(req, timeout=12) as response:
         return response.read().decode("utf-8")
+
+
+def discover(start, end, load=fetch):
+    """Read all pages for a bounded window, or keep the previous discovery on error."""
+    params = {"conditions[agencies][]": "international-trade-administration",
+              "conditions[term]": "China", "per_page": 1000, "order": "newest",
+              "conditions[publication_date][gte]": start.isoformat(),
+              "conditions[publication_date][lte]": end.isoformat(),
+              "fields[]": ["docket_ids", "html_url", "title", "publication_date"]}
+    notices, seen = {}, set()
+    count = None
+    for page in range(1, 11):
+        query = urlencode({**params, "page": page}, doseq=True)
+        result = json.loads(load(FR + query))
+        if count is None:
+            count = result["count"]
+        if not isinstance(count, int) or count <= 0 or result["count"] != count or not result["results"]:
+            raise ValueError("incomplete Federal Register response")
+        for doc in result["results"]:
+            day = date.fromisoformat(doc["publication_date"])
+            url = doc["html_url"]
+            prefix = "https://www.federalregister.gov/documents/" + day.strftime("%Y/%m/%d") + "/"
+            if (not start <= day <= end or not url.startswith(prefix) or url in seen or
+                    not isinstance(doc["docket_ids"], list)):
+                raise ValueError("inconsistent Federal Register document")
+            seen.add(url)
+            for docket in doc["docket_ids"]:
+                for code in CASE.findall(docket):
+                    notices[code] = max(notices.get(code, ""), url)
+        if page == result["total_pages"]:
+            break
+    if len(seen) != count or not notices:
+        raise ValueError("incomplete Federal Register pagination")
+    return notices, {"from": start.isoformat(), "through": end.isoformat(),
+                     "documents": count, "dockets": len(notices)}
+
+
+def scope_references(html):
+    # Keep written-scope mentions separate. Even an exclusion can name an HTS.
+    block = re.search(r'id="scope">\s*<h2[^>]*>\s*Scope of the Order\s*</h2>(.*?)id="completed"', html, re.S)
+    if not block:
+        raise ValueError("unrecognized ITA scope section")
+    content = re.search(r'<div class="demo3 scope-text">(.*?)</div>', block[1], re.S)
+    if not content:
+        if "No data is available to display." in block[1]:
+            return None
+        raise ValueError("unrecognized ITA scope text")
+    text = " ".join(unescape(re.sub(r"<[^>]+>", " ", content[1])).split())
+    if len(text) < 40:
+        raise ValueError("truncated ITA scope")
+    numbers = re.findall(r"\b\d{4}\.\d{2}\.\d{2}\.?\d{2}\b", text)
+    return {"digest": sha256(text.encode("utf8")).hexdigest(),
+            "references": sorted({v.replace(".", "") for v in numbers})}
 
 
 def parse_case(case, html):
@@ -40,6 +94,10 @@ def parse_case(case, html):
               "codes": sorted({n for n in numbers if len(n) == 10}),
               "prefixes": sorted({n for n in numbers if len(n) == 8}),
               "unparsed": len(skipped)}
+    scope = scope_references(html)
+    if scope:
+        scope["references"] = sorted(set(scope["references"]) - set(record["codes"]))
+        record["scope"] = scope
     if skipped:
         record["unparsedNumbers"] = skipped
     if not numbers:
@@ -64,29 +122,25 @@ def main():
     pending = {r["case"]: r for r in old.get("withoutHts", [])}
     entries = json.loads((DATA / "adcvd.json").read_text(encoding="utf8"))["entries"]
     seed = {n for entry in entries for n in entry["caseNumbers"] if CASE.fullmatch(n)}
-    params = {"conditions[agencies][]": "international-trade-administration",
-              "conditions[term]": "China duty order", "per_page": 100, "order": "newest",
-              "fields[]": ["docket_ids", "html_url", "title", "publication_date"]}
-    notices = {}
+    end = datetime.now(timezone.utc).date()
+    start = max(date(2026, 1, 1), end - timedelta(days=364))
     discovery_error = False
     try:
-        for doc in json.loads(fetch(FR + urlencode(params, doseq=True)))["results"]:
-            for docket in doc.get("docket_ids") or []:
-                for code in CASE.findall(docket):
-                    notices.setdefault(code, doc["html_url"])
-    except Exception:
-        discovery_error = True
+        notices, discovery = discover(start, end)
+    except Exception as exc:
+        print("Federal Register unavailable:", str(exc)[:150], file=sys.stderr)
+        notices, discovery, discovery_error = {}, old.get("discovery"), True
     previous = {code for code in old.get("attempts", {}) if CASE.fullmatch(code)}
     # Invalidate previously reviewed references on discovery, even between page rotations.
-    for code in pending.keys() & notices.keys():
-        pending[code]["notice"] = notices[code]
+    for records in (pending, cases):
+        for code in records.keys() & notices.keys():
+            records[code]["notice"] = max(records[code].get("notice", ""), notices[code])
     candidates = seed | set(notices) | set(cases) | set(pending) | previous
-    queue = sorted(candidates, key=lambda code: (cases.get(code, {}).get("checkedAt", ""), code))
+    queue = sorted(candidates)
     # Rotate on scheduled exports. A failed lookup must not starve later cases.
-    if "--initial" not in sys.argv:
-        queue = sorted(queue, key=lambda code: (code in cases or code in pending,
-            old.get("attempts", {}).get(code, ""), code))[:32]
     attempts = old.get("attempts", {})
+    if "--initial" not in sys.argv:
+        queue = sorted(queue, key=lambda code: (code in attempts, attempts.get(code, ""), code))[:32]
     failed = {}
     started = datetime.now(timezone.utc).isoformat()
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -100,7 +154,7 @@ def main():
                 if code in cases:
                     cases[code]["retained"] = True
             else:
-                notice = notices.get(code) or cases.get(code, {}).get("notice") or pending.get(code, {}).get("notice")
+                notice = cases.get(code, {}).get("notice") or pending.get(code, {}).get("notice") or notices.get(code)
                 if notice:
                     record["notice"] = notice
                 if record.get("noHts"):
@@ -110,7 +164,7 @@ def main():
                     pending.pop(code, None)
                     cases[code] = record
     snapshot = {"checkedAt": started, "source": ITA, "discoveryError": discovery_error,
-                "baseCount": len(seed), "candidateCount": len(candidates), "attempts": attempts,
+                "discovery": discovery, "baseCount": len(seed), "candidateCount": len(candidates), "attempts": attempts,
                 "withoutHts": [pending[k] for k in sorted(pending)],
                 "attempted": len(queue), "failed": failed, "cases": [cases[k] for k in sorted(cases)]}
     if not cases:

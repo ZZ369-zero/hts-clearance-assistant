@@ -2,7 +2,7 @@ import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261230-232-review-3";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261230-review-1";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261230-adcvd-4";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -1125,12 +1125,25 @@ function renderAuditDetails(audit) {
   }
   const other = [...pendingCodes(audit).filter(c=>!rows.some(r=>r.code===c)), ...(audit.differences || [])];
   group("查看待核编码",other,code=>`<p>${escapeHtml(code)}</p>`);
-  group("ITA 未列税号 · 公报核查",audit.withoutHts || [],r=>{
+  for (const [type,label] of [["exclusion","书面范围 · 排除条款待核"],["review","书面范围变化 · 暂停引用"],
+      ["historical","书面范围 · 非现行税号"],["scope","书面范围 · 现行税号线索"]]) {
+    group(label,(audit.scopeRows || []).filter(x=>x.type===type),r=>
+      `<p>${caseLink(r.id)} · ${escapeHtml(formatStaticHtsDigits(r.code))}${r.retained ? " · 沿用旧记录" : ""}</p>`);
+  }
+  group("历史案件 · 不用于税号匹配",(audit.withoutHts || []).filter(r=>r.disposition),r=>{
+    const d = r.disposition;
+    const link = /^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(d.url)
+      ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(d.url)}">${escapeHtml(d.date)} 公告 ↗</a>` : "";
+    return `<p>${caseLink(r.id)} · ${escapeHtml(d.title)} · ${link}</p>`;
+  });
+  group("ITA 未列税号 · 公报核查",(audit.withoutHts || []).filter(r=>!r.disposition),r=>{
     const n = r.notice;
     const notice = n && /^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(n.url)
       ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(n.url)}">${escapeHtml(n.date)} · ${escapeHtml(n.stage)} ↗</a>
         <br>${escapeHtml(n.codes.join(" / "))}${n.unresolved?.length ? "<br>存疑或失配，未用于匹配 " + escapeHtml(n.unresolved.join(" / ")) : ""}`
-      : "尚无已核实的公报税号";
+      : /^https:\/\/www\.federalregister\.gov\/documents\//.test(r.pendingUrl || "") ?
+        `尚无已核实的公报税号 · <a href="${escapeHtml(r.pendingUrl)}" target="_blank" rel="noopener noreferrer">查看候选公告 ↗</a>` :
+        "尚无已核实的公报税号";
     return `<p>${caseLink(r.id)} · ${escapeHtml(n?.productZh || r.product)}${r.retained ? "（沿用旧记录）" : ""}<br>${notice}</p>`;
   });
   group("仅六位或格式待核 · 未用于匹配",audit.skipped || [],r=>
@@ -2538,9 +2551,11 @@ async function loadAdditionalDuties(row) {
     }
     adCvdItems = (adCvd.value || []).map(renderAdCvdRestrictionItem);
     if (adCvd.itaUnavailable) adCvdItems.push('<div class="restriction-empty">ITA 补充数据读取失败，当前仅核对基础案件库。</div>');
-    if (adCvd.value?.length) state.adAlert = adCvd.value.every(x=>x.matchType==="notice")
-      ? "AD/CVD 调查公告提及该税号，当前适用状态待核，未自动计税。"
-      : "涉及 AD/CVD 清单，请核对商品范围与保证金率。";
+    if (adCvd.value?.length) state.adAlert = adCvd.value.every(x=>x.evidence==="exclusion")
+      ? "AD/CVD 书面范围含排除条款，请核对商品描述，未自动计税。"
+      : adCvd.value.every(x=>x.matchType==="notice")
+        ? "AD/CVD 调查公告提及该税号，当前适用状态待核，未自动计税。"
+        : "AD/CVD 案件线索，需逐案核对范围、排除条款和保证金率。";
     else if (adCvd.itaUnavailable) state.adAlert = "ITA 补充数据暂不可用，请人工复核。";
   } catch {
     if (requestId !== state.additionalDutyRequestId) {
@@ -3144,7 +3159,9 @@ function renderAdCvdRestrictionItem(match) {
   const types = match.orderTypes?.length ? match.orderTypes.join("/") : "AD/CVD";
   const cases = match.caseNumbers?.length ? match.caseNumbers.join(" / ") : "案号待核";
   const product = [match.productZh, match.productEn].filter(Boolean).join(" / ");
-  const isCanvas = match.caseNumbers?.includes("A-570-899") && match.htsDigits === "3921190000";
+  const exclusion = match.evidence === "exclusion";
+  const evidence = ({exclusion:"书面范围 · 排除条款",scope:"书面范围提及",exact:"十位税号列名",prefix:"八位子目提示"})[match.evidence];
+  const isCanvas = match.caseNumbers?.includes("A-570-899") && match.htsDigits === "3921190000" && !exclusion;
   const matchedHts = isCanvas && match.matchType === "broader"
     ? match.htsAliases.map(formatStaticHtsDigits).join(" / ")
     : !isCanvas && match.matchedHts && match.matchedHts !== match.htsCode
@@ -3153,7 +3170,7 @@ function renderAdCvdRestrictionItem(match) {
   const title = [
     product,
     match.htsAliasNote,
-    match.reason,
+    evidence || match.notice || isCanvas ? match.reason : "本地整理表提供的候选案号，需复核现行状态。",
     "HTS 仅作清单匹配提示，是否适用以 DOC/CBP scope 及原产国、产品规格为准；税率需按案件现金保证金率另行确认。"
   ].filter(Boolean).join(" ");
 
@@ -3167,18 +3184,23 @@ function renderAdCvdRestrictionItem(match) {
         <small>${escapeHtml(product || "产品范围需复核")}</small>
       </div>
       <div class="restriction-status">
-        <span>范围待核</span>
+        <span>${exclusion ? "排除条款待核" : "范围待核"}</span>
         <button class="help-dot" type="button" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">?</button>
       </div>
       ${match.notice && /^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(match.notice.url) ? `<small class="adcvd-scope">
         <a href="${escapeHtml(match.notice.url)}" target="_blank" rel="noopener noreferrer">联邦公报 ↗</a>
         · ${escapeHtml(match.notice.date)} · ${escapeHtml(match.notice.stage)}公告${match.retained ? " · 沿用旧记录" : ""}
+        ${/^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(match.notice.followUp || "") ?
+          ` · <a href="${escapeHtml(match.notice.followUp)}" target="_blank" rel="noopener noreferrer">后续公告 ↗</a>` : ""}
         <br>${escapeHtml(match.reason)}
       </small>` : ""}
-      ${match.itaCheckedAt ? `<small class="adcvd-scope">
-        ITA · ${match.retained ? "沿用旧记录" : match.matchLength === 8 ? "八位子目提示" : "十位税号列名"} · ${escapeHtml(String(match.itaCheckedAt).slice(0, 10))}
-        <a href="https://beta.trade.gov/adcvd?adcvdcase=${encodeURIComponent(cases)}" target="_blank" rel="noopener noreferrer">核对案件原文 ↗</a>
+      ${match.itaCheckedAt && !isCanvas ? `<small class="adcvd-scope">
+        ITA · ${escapeHtml(evidence || "案件记录")}${match.retained ? " · 沿用旧记录" : ""} · ${escapeHtml(String(match.itaCheckedAt).slice(0, 10))}
+        <a href="https://beta.trade.gov/adcvd?adcvdcase=${encodeURIComponent(cases)}#${exclusion || match.evidence==="scope" ? "scope" : "hts"}" target="_blank" rel="noopener noreferrer">核对案件原文 ↗</a>
         <br>${escapeHtml(match.reason)}
+      </small>` : ""}
+      ${!match.itaCheckedAt && !isCanvas && !match.notice ? `<small class="adcvd-scope">
+        本地整理表 · ${match.matchLength === 10 ? "十位税号" : Number(match.matchLength || match.htsDigits?.length) + " 位前缀"} · ${(match.caseNumbers || []).map(caseLink).join(" / ")} · 需复核现行范围
       </small>` : ""}
       ${isCanvas ? `<small class="adcvd-scope">
         ${escapeHtml(match.reason)} 仅凭税号不能判定征税，估算未自动计入反倾销税。

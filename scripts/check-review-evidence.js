@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { addItaCases } from "../public/adcvd-scope.js";
-import { noticeFor } from "../public/notice-hts.js";
+import { scopeEvidence, scopeAudit } from "../public/adcvd-evidence.js";
+import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { pendingCodes } from "../public/source-health.js";
 import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf, chapter99Pdf } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
@@ -40,6 +41,47 @@ for (const row of checks.adcvdOfficial.withoutHts) {
     assert.equal(hits[0].notice.url,row.notice.url);
   }
 }
+const paired = {cases:[
+  {case:"A-570-211",product:"Plywood",codes:["4412100500"],prefixes:[]},
+  {case:"C-570-212",product:"Plywood",codes:[],prefixes:["44121005"]}
+]};
+const localRows = [
+  {htsDigits:"441210",matchLength:6,caseNumbers:["A-570-211","C-570-212"],productZh:"胶合板"},
+  {htsDigits:"44121005",matchLength:8,caseNumbers:["A-570-211"],productZh:"胶合板"}
+];
+const merged = addItaCases("4412100500",localRows,paired);
+assert.deepEqual(merged.map(x=>[x.caseNumbers[0],x.matchLength,x.orderTypes[0],x.evidence]),
+  [["A-570-211",10,"AD","exact"],["C-570-212",8,"CVD","prefix"]]);
+assert.equal(merged[0].productZh,"胶合板");
+assert.equal(addItaCases("4412100500",localRows,null).length,2);
+assert.equal(localRows[0].caseNumbers.length,2);
+const air = {case:"C-570-233",codes:[],prefixes:[],noHts:true,
+  notice:"https://www.federalregister.gov/documents/2026/10/01/2026-20165/example"};
+assert.equal(match("8414801615",air)[0].orderTypes[0],"CVD");
+assert.equal(match("8414801615",{...air,notice:air.notice.replace("20165","20166")}).length,0);
+const dated = {...air,case:"A-570-240",notice:"https://www.federalregister.gov/documents/2026/09/22/2026-19374/example"};
+assert.match(match("8412210015",dated)[0].notice.url,/2026-18706/);
+assert.match(match("8412210015",dated)[0].notice.followUp,/2026-19374/);
+const archived = {...air,case:"C-570-226",notice:"https://www.federalregister.gov/documents/2026/03/31/2026-06128/example"};
+assert.match(dispositionFor(archived).title,/撤回/);
+assert.equal(dispositionFor({...archived,notice:air.notice}),null);
+assert.equal(noticeFor(archived),null);
+const nail = {case:"A-570-909",codes:[],scope:{digest:"056e6a432f84aa5f91e84afa1517c473be403a31ee898b26d256fb57f6e5d1f6",references:["7317001000"]}};
+assert.equal(scopeEvidence(nail,"7317001000").type,"exclusion");
+assert.equal(scopeEvidence(nail,"7317001001"),null);
+const changed = {...nail,scope:{...nail.scope,digest:"0".repeat(64)}};
+assert.equal(scopeEvidence(changed,"7317001000"),null);
+assert.equal(scopeAudit([changed],new Set(["7317001000"]))[0].type,"review");
+assert.equal(addItaCases("7317001000",[],{cases:[changed]}).length,0);
+assert.equal(addItaCases("7317001000",[],{cases:[nail]})[0].rate,undefined);
+for(const row of checks.adcvdOfficial.scopeRows) {
+  if (!["scope","exclusion"].includes(row.type)) continue;
+  const hits = addItaCases(row.code,[],ita).filter(x=>x.caseNumbers.includes(row.id));
+  assert.equal(hits.length,1);
+  assert.equal(hits[0].evidence,row.type);
+  assert.equal(hits[0].rate,undefined);
+}
+
 const ad = checks.adcvdLocal;
 assert.equal(ad.categories.reduce((n,r)=>n+r.count,0),ad.unmatched.length);
 assert.equal(new Set(ad.review.map(r=>r.code)).size,ad.unmatched.length);

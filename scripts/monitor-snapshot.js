@@ -73,6 +73,9 @@ export function verifySnapshot(m, read, now) {
   const ita = read("ita-cases");
   if (!ita.cases.length || ita.cases.length + (ita.withoutHts?.length || 0) !== ita.candidateCount ||
       [...ita.cases,...(ita.withoutHts || [])].some(c=>c.retained)) problems.push("ITA 案件抓取不完整或有旧记录");
+  if (ita.discoveryError) problems.push("联邦公报双反新案发现失败");
+  if (checks.adcvdOfficial.scopeRows?.some(row=>row.type==="review"))
+    problems.push("ITA 双反书面范围变化待核");
   const review = read("source-review");
   for (const id of ["adcvd","section122","epaFlags","fdaFlags"]) {
     const item = review.checks?.[id];

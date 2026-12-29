@@ -161,6 +161,12 @@ export async function updateReview(selected, before = {}, useExisting = false, h
   if (selected.includes("adcvd")) await check("adcvd", async () => {
     const data = useExisting ? await read("ita-cases") : await python("collect-ita-cases.py");
     if (!data.cases?.length || data.cases.some(r => !/^[AC]-570-\d{3}$/.test(r.case) || !(r.codes?.length || r.prefixes?.length))) throw Error("invalid ITA cases");
+    const all = [...data.cases,...(data.withoutHts || [])];
+    if (new Set(all.map(x=>x.case)).size !== all.length || all.length > data.candidateCount ||
+        all.some(x=>!/^([AC])-570-\d{3}$/.test(x.case) || x.scope &&
+          (!/^[a-f0-9]{64}$/.test(x.scope.digest) || !Array.isArray(x.scope.references) ||
+           x.scope.references.some(code=>!/^\d{10}$/.test(code)))))
+      throw Error("Invalid ITA case identity or written scope");
     if (!useExisting) await write("ita-cases", data);
     const base = new Set((await read("adcvd")).entries.flatMap(row => row.caseNumbers));
     const newCases = data.cases.filter(row => !base.has(row.case)).length;
@@ -169,7 +175,9 @@ export async function updateReview(selected, before = {}, useExisting = false, h
     const matched = pairs.filter(code => searchable.has(code)).length;
     const retained = [...data.cases,...(data.withoutHts || [])].filter(row => row.retained).length;
     return { checkedAt: data.checkedAt, url: "https://access.trade.gov/adcvd", partial: true, count: data.cases.length,
-      text: "ITA 列有税号 " + data.cases.length + " 个案号（其中仅八位子目 " + data.cases.filter(r=>!r.codes.length).length +
+      text: (data.discovery ? "联邦公报 " + data.discovery.from + " 至 " + data.discovery.through +
+        " 筛查 " + data.discovery.documents + " 条公告，提取 " + data.discovery.dockets + " 个对华案号。" : "") +
+        "ITA 列有税号 " + data.cases.length + " 个案号（其中仅八位子目 " + data.cases.filter(r=>!r.codes.length).length +
         " 个，基础库以外 " + newCases + " 个），另有 " + (data.withoutHts || []).length + " 个案件页未列税号。候选 " +
         data.candidateCount + " 个，最近轮查 " + data.attempted + " 个，访问或解析失败 " + Object.keys(data.failed).length +
         " 个，沿用旧记录 " + retained + " 个。十位税号共 " + pairs.length + " 条案号与税号关联，其中 " + matched + " 条可在本次 HTS 索引精确匹配。仅作范围复核。" +

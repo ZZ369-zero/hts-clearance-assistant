@@ -1,4 +1,5 @@
-import { noticeFor } from "../public/notice-hts.js";
+import { scopeAudit } from "../public/adcvd-evidence.js";
+import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { china301Note20gSeatingOverrides } from "./note20g.js";
 import { transfers } from "../public/hts-transfers.js";
 import { readFileSync } from "node:fs";
@@ -116,7 +117,7 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
     ad.official?.error || !ad.official?.title ? ["access"] : [], [], "未验证所有案件状态和保证金率");
   checks.adcvdOfficial.withoutHts = noHts.map(r => {
     const source = noticeFor(r);
-    if (!source) return {id:r.case,product:r.product};
+    if (!source) return {id:r.case,product:r.product,pendingUrl:r.notice,disposition:dispositionFor(r),retained:Boolean(r.retained)};
     const codes = source.codes.filter(h=>prefixes.has(h));
     const unresolved = [...source.unresolved,...source.codes.filter(h=>!prefixes.has(h))];
     return {id:r.case,product:r.product,notice:{...source,codes,unresolved},retained:Boolean(r.retained)};
@@ -125,6 +126,16 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   checks.adcvdOfficial.summary += " · 另核对公报 "+supplement.length+" 案，现行税号关联 "+
     supplement.reduce((n,r)=>n+r.notice.codes.length,0)+" 条，存疑或失配 "+
     supplement.reduce((n,r)=>n+r.notice.unresolved.length,0)+" 条";
+  const archived = checks.adcvdOfficial.withoutHts.filter(r=>r.disposition).length;
+  checks.adcvdOfficial.summary += " · 另有历史案件 " + archived + " 个 · 未核公报 " +
+    (noHts.length - supplement.length - archived) + " 个";
+  const scopeRows = scopeAudit(ita.cases, prefixes);
+  const official = checks.adcvdOfficial;
+  official.scopeRows = scopeRows;
+  official.summary += " · 已核书面范围关联 " + scopeRows.filter(x=>x.type==="scope").length +
+    " 条 · 排除条款提示 " + scopeRows.filter(x=>x.type==="exclusion").length + " 条";
+  if (ita.discoveryError) official.warning += " · 联邦公报发现新案失败，沿用已有案号";
+  if (scopeRows.some(r=>r.type==="review")) official.warning += " · 书面范围变化待复核";
   const skipped = ita.cases.filter(r=>r.unparsed).map(r=>({
     id:r.case,count:r.unparsed,values:unique(r.unparsedNumbers || [])
   }));
