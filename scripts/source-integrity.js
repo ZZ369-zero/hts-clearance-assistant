@@ -110,6 +110,28 @@ export function inspectSources(manifest, now = Date.now()) {
       ...(id === "adcvdLocal" ? {cases: unique(ad.entries.filter(e=>e.htsDigits===code).flatMap(e=>e.caseNumbers))} : {})
     }));
   }
+  // Link current ITA numbers to their original case for review only.
+  const listed = new Map(ita.cases.map(r => [r.case,r]));
+  for (const item of checks.adcvdLocal.review) {
+    if (item.code.length < 6) continue;
+    item.related = item.cases.flatMap(id => {
+      const entry = listed.get(id);
+      if (!entry) return [];
+      const active = entry.codes.filter(c => c.startsWith(item.code.slice(0,6)) && prefixes.has(c));
+      return active.length ? [{id, active:unique(active), retained:Boolean(entry.retained)}] : [];
+    });
+  }
+  const found = checks.adcvdLocal.review.filter(r => r.related?.length).length;
+  checks.adcvdLocal.summary += " · 同案同六位子目有线索 " + found + " 项";
+  const legacy = checks.fdaFlags.review.find(r => r.code === "1901108500");
+  if (legacy) {
+    const flags = read("fda-flags").codes;
+    const current = [...prefixes].filter(h => h.length === 10 && h.startsWith("190110"));
+    const hits = current.filter(k => flags[k]?.some(r => r.flag === "FD4")).length;
+    legacy.archive = "https://www.usitc.gov/publications/docs/tata/hts/bychapter/0600c19.pdf#page=5";
+    legacy.note = "历史税号，未确认直接后续号。现行 1901.10 下 " + current.length +
+      " 个十位税号中 " + hits + " 个在第三方表独立列有 FD4。";
+  }
   checks.policyRules.notices = policy.alerts.filter(a => a.severity === "info").map(a=>({title:a.message, url:a.sourceUrl, date:a.publicationDate}));
   for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
     const a = checks[id], n = a.review.filter(r => r.transfer).length;

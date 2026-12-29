@@ -191,6 +191,8 @@ assert.equal(health("htsStatus", {}, "2026-12-27").status, "warning");
 assert.equal(health("htsStatus", {}, "2026-12-29").status, "ok");
 assert.equal(health("section122", {}).status, "warning");
 await feesPage.loadSyncStatus();
+assert.match(feeEls.syncAutoStatus.textContent,/HTS|税表/);
+assert.match(feeEls.syncSourceList.innerHTML,/上次全量获取/);
 assert.match(feeEls.syncSourceList.innerHTML, /未全量同步官方案件/);
 assert.doesNotMatch(feeEls.syncSourceList.innerHTML, /data-sync-source=/);
 console.log("Fee and source tests passed: class 499, fiscal year, minimum, maximum, empty inputs, overrides, retained and overdue data.");

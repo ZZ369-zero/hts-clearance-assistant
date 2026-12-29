@@ -2587,3 +2587,6 @@ dd {
 .sync-meta details p {margin:6px 0;padding:5px 0;border-bottom:1px solid var(--line)}
 .sync-meta summary {cursor:pointer;font-weight:650;color:var(--navy)}
 .rail-tabs .tab:disabled {cursor:default;opacity:.7}
+
+#syncAutoStatus[data-freshness="warning"] {color:#864907;font-weight:650}
+#syncAutoStatus[data-freshness="error"] {color:#a12522;font-weight:700}

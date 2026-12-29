@@ -1,5 +1,5 @@
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
-import { sourceHealth } from "./source-health.js?v=20261229-3";
+import { sourceHealth, htsFreshness } from "./source-health.js?v=20261230-1";
 import { transferAlerts } from "./hts-transfers.js?v=1";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261229-3";
@@ -936,7 +936,7 @@ async function loadStatus(force = false) {
   const data = await api(`/api/status${force ? "?refresh=1" : ""}`);
   const release = data.release || {};
   els.releaseBadge.textContent = release.description || release.title || release.name || "USITC HTS";
-  els.syncTime.textContent = `税表获取 ${formatTime(data.fetchedAt)}`;
+  els.syncTime.textContent = `税表全量获取 ${formatTime(data.fetchedAt)}`;
 }
 
 async function loadSyncStatus(refresh = false) {
@@ -950,7 +950,7 @@ async function loadSyncStatus(refresh = false) {
     renderSyncStatus(data);
     renderOfficialReview(review);
     if (data.staticMode && refresh && data.serverTime !== staticRuntime.activeVersion) {
-      els.syncAutoStatus.textContent = "有新快照可用，请重新加载已发布数据";
+      els.syncAutoStatus.textContent += " · 有新快照，请重新加载";
       els.syncRefreshAll.textContent = "加载新快照";
     } else if (data.staticMode) {
       staticRuntime.activeVersion = data.serverTime;
@@ -988,6 +988,9 @@ function renderSyncStatus(data) {
   state.syncSources = data.sources || [];
   renderProductSources(state.selected);
   const sources = data.sources || [];
+  const hts = sources.find(s => s.id === "htsStatus");
+  const freshness = data.staticMode && hts ? htsFreshness(hts.state) : null;
+  els.syncAutoStatus.dataset.freshness = freshness?.level || "";
   const counts = new Map();
   for (const source of sources) {
     const {issue, status} = sourceHealth(source);
@@ -997,7 +1000,7 @@ function renderSyncStatus(data) {
   }
   const summary = Array.from(counts, ([key, count]) => count + " 项" + key).join(" · ");
   els.syncAutoStatus.textContent = data.staticMode
-    ? `快照 ${formatTime(data.serverTime)} · ${sources.length} 个来源 · ${summary || "未发现告警"}`
+    ? `${freshness?.text || "HTS 待检查"} · ${sources.length} 个来源 · ${summary || "未发现告警"}`
     : data.autoSync
     ? `自动更新：已开启，服务器时间 ${formatTime(data.serverTime)}`
     : "自动更新：未开启";
@@ -1072,7 +1075,12 @@ function renderSyncCard(source) {
   const research = audit?.review?.map(r => {
     const link = r.transfer ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.transfer.url)}">USITC 换号 ↗</a> → ${escapeHtml(r.transfer.current.join(" / "))}` :
       r.siblings?.length ? "同一子目，未确认对应关系（" + r.siblings.length + " 项）" : "未核实后续编码";
-    return `<p><b>${escapeHtml(r.code)}</b> · ${link} ${escapeHtml((r.cases || []).join(" / "))}</p>`;
+    const related = (r.related || []).filter(v => /^[AC]-570-\d{3}$/.test(v.id)).map(v =>
+      `<p><a target="_blank" rel="noopener noreferrer" href="https://beta.trade.gov/adcvd?adcvdcase=${v.id}">${v.id} ↗</a>
+       · 同案同六位子目${v.retained ? "（沿用旧记录）" : ""}，仅供筛查<br>${escapeHtml(v.active.join(" / "))}</p>`).join("");
+    const archived = r.archive && /^https:\/\/www\.usitc\.gov\//.test(r.archive) ?
+      `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.archive)}">历史税表 ↗</a> ${escapeHtml(r.note)}` : "";
+    return `<p><b>${escapeHtml(r.code)}</b> · ${archived || link} ${escapeHtml((r.cases || []).join(" / "))}</p>${related}`;
   }).join("");
   const noHts = audit?.withoutHts?.filter(r=>/^[AC]-570-\d{3}$/.test(r.id)).map(r=>
     `<p><a target="_blank" rel="noopener noreferrer" href="https://beta.trade.gov/adcvd?adcvdcase=${r.id}">${r.id} ↗</a> · ${escapeHtml(r.product)}</p>`).join("");
@@ -1096,7 +1104,9 @@ function renderSyncCard(source) {
         ${noHts ? `<details><summary>官方未列税号的案件（${audit.withoutHts.length}）</summary>${noHts}</details>` : ""}
         ${notices ? `<details><summary>查看需评估的公告</summary>${notices}</details>` : ""}
         ${audit?.excluded?.length ? `<details><summary>查看注释 20(g) 例外</summary>${escapeHtml(audit.excluded.join(" · "))}</details>` : ""}
-        <span>上次成功获取：${escapeHtml(formatTime(stateInfo.lastSyncAt))}</span>
+        <span>${source.id === "htsStatus" ? "上次全量获取" : "上次成功获取"}：${escapeHtml(formatTime(stateInfo.lastSyncAt))}</span>
+        ${source.id === "htsStatus" && stateInfo.status === "ok" && detail.checkMode === "unchanged" ?
+          "<span>已比对版本、章节目录、第 99 章及 301 映射，未发现变化。每 6 小时计划全量复查。</span>" : ""}
         <span>上次检查：${escapeHtml(formatTime(stateInfo.lastCheckedAt || stateInfo.lastSyncAt || detail.fetchedAt))}</span>
         ${version ? `<span>${label}：${escapeHtml(version)}</span>` : ""}
         ${notes ? `<span class="sync-warning">${escapeHtml(notes)}</span>` : ""}

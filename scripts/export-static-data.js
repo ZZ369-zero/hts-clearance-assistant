@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { needsFullCheck, sameMapping } from "./hts-refresh.js";
 import { refreshGroup } from "./sync-isolation.js";
 import { inspectSources } from "./source-integrity.js";
 import { policyKeys, updateReview } from "./official-review.js";
@@ -258,6 +260,9 @@ async function exportHts(manifest) {
     fetchJson("/api/status?refresh=1"),
     fetchJson("/api/chapters")
   ]);
+  const quick = process.argv.includes("--check-release") &&
+    !needsFullCheck(manifest, status, chaptersData.chapters);
+  const previous = quick ? await readJsonSafe(path.join(dataDir, "china-tariffs-301.json"), null) : null;
   const chinaTariffs301 = await exportChinaTariffs301Snapshot(manifest);
   const chinaTariffs301Map = buildChinaTariffs301Map(chinaTariffs301);
   const chinaTariffs301Diagnostics = {
@@ -266,6 +271,25 @@ async function exportHts(manifest) {
     anomalies: []
   };
 
+  if (quick && sameMapping(previous, chinaTariffs301)) {
+    const latest = await fetchJson("/api/chapter?chapter=99&refresh=1");
+    const saved = await readJsonSafe(path.join(dataDir, "chapter99.json"), null);
+    if (latest.value?.length && saved?.value?.length) {
+      mergeChinaTariffs301IntoRows(latest.value, chinaTariffs301Map, chinaTariffs301Diagnostics);
+      if (isDeepStrictEqual(latest.value, saved.value)) {
+        const get = id => manifest.sources.find(s => s.id === id).state.detail;
+        setSourceState(manifest, "htsStatus", { checkMode: "unchanged", fetchedAt: manifest.htsFetchedAt });
+        setSourceState(manifest, "chapter99", { fetchedAt: now, count: latest.value.length });
+        const old = get("chinaTariffs301");
+        finalizeChinaTariffs301SourceState(manifest, chinaTariffs301, {
+          expectedRows: old.expectedRows, appliedRows: old.appliedRows, anomalies: []
+        });
+        console.log("Verified unchanged HTS release, Chapter 99 and 301. Keeping full download timestamp.");
+        return;
+      }
+      Object.assign(chinaTariffs301Diagnostics, { expectedRows: 0, appliedRows: 0, anomalies: [] });
+    }
+  }
   manifest.release = status.release || null;
   manifest.htsFetchedAt = status.fetchedAt || now;
   manifest.chapters = chaptersData.chapters || [];
@@ -290,6 +314,8 @@ async function exportHts(manifest) {
     console.log(`  chapter ${chapter}: ${rows.length}`);
   }
 
+  const confirmed = await fetchJson("/api/status?refresh=1");
+  if (!isDeepStrictEqual(confirmed.release, manifest.release)) throw Error("HTS release changed during export");
   const searchIndex = {
     generatedAt: now,
     count: searchRows.length,
@@ -312,7 +338,7 @@ async function exportHts(manifest) {
     searchRows: searchRows.length,
     chapter99Rows: chapter99.value?.length || 0
   };
-  setSourceState(manifest, "htsStatus", { count: 1, release: getReleaseLabel(status.release), fetchedAt: status.fetchedAt || now });
+  setSourceState(manifest, "htsStatus", { checkMode: "full", count: 1, release: getReleaseLabel(status.release), fetchedAt: status.fetchedAt || now });
   setSourceState(manifest, "chapter99", { count: chapter99.value?.length || 0, fetchedAt: now });
   finalizeChinaTariffs301SourceState(manifest, chinaTariffs301, chinaTariffs301Diagnostics);
 }

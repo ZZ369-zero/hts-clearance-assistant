@@ -6,7 +6,8 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { refreshGroup } from "./sync-isolation.js";
-import { sourceHealth } from "../public/source-health.js";
+import { needsFullCheck, sameMapping, fullCheckMs } from "./hts-refresh.js";
+import { sourceHealth, htsFreshness } from "../public/source-health.js";
 import { transferAlerts } from "../public/hts-transfers.js";
 import { addItaCases } from "../public/adcvd-scope.js";
 import { parseForcedLabor301Rules } from "./policy-rule-monitor.js";
@@ -26,6 +27,29 @@ try {
   const data = join(dir, "public", "data");
   const read = async file => JSON.parse(await readFile(join(data, file + ".json"),"utf8"));
   const before = await read("manifest");
+  const fixture = structuredClone(before);
+  const ids = ["htsStatus","chapter99","chinaTariffs301"];
+  for (const id of ids) {
+    fixture.sources.find(s=>s.id===id).state.status = "ok";
+    fixture.integrity[id] = {invalid:0,unmatched:[],differences:[]};
+  }
+  const time = Date.parse(fixture.htsFetchedAt);
+  const status = {release:fixture.release};
+  assert.equal(needsFullCheck(fixture, status, fixture.chapters, time+1),false);
+  assert.equal(needsFullCheck(fixture, status, fixture.chapters, time+fullCheckMs),true);
+  assert.equal(needsFullCheck(fixture, {release:{...fixture.release,name:"new"}}, fixture.chapters, time+1),true);
+  assert.equal(needsFullCheck(fixture, status, fixture.chapters.slice(0,-1), time+1),true);
+  fixture.sources.find(s=>s.id==="chapter99").state.status = "error";
+  assert.equal(needsFullCheck(fixture, status, fixture.chapters,time+1),true);
+  const map = {entries:["1"],byHts:{1:["2"]}};
+  assert(sameMapping(map,structuredClone(map)));
+  assert(!sameMapping(map,{...map,byHts:{1:["3"]}}));
+  assert(!sameMapping(map,{...map,retainedPreviousRows:true}));
+  const freshness = {lastCheckedAt:fixture.htsFetchedAt,lastSyncAt:fixture.htsFetchedAt};
+  for (const [minutes,level] of [[30,"ok"],[45,"warning"],[90,"error"]]) {
+    assert.equal(htsFreshness(freshness,time+minutes*60000).level,level);
+  }
+  assert.equal(htsFreshness({...freshness,status:"error"},time).level,"error");
   const chapter = await readFile(join(data, "chapters", "99.json"));
   await promisify(execFile)(process.execPath, ["scripts/export-static-data.js", "--scope", "hts,translations"], {
     cwd:dir, timeout:90000, env:{...process.env, STATIC_EXPORT_BASE_URL:"http://127.0.0.1:" + server.address().port}

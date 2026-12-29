@@ -120,7 +120,9 @@ jobs:
 
       - name: Export static data
         run: |
-          node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}" || {
+          options=()
+          if [ "${{ github.event_name }}" = "schedule" ]; then options+=(--check-release); fi
+          node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}" "${options[@]}" || {
             echo "::warning::Static export failed. Restoring the checked-out data before one retry."
             git restore --source=HEAD --worktree -- public/data
             sleep 15
@@ -280,7 +282,7 @@ jobs:
         shell: bash
         run: |
           if node -e 'let m=require("./public/data/manifest.json");process.exit(m.sources.some(s=>s.id!=="translations" && Date.parse(s.state.nextSyncAt)<=Date.now())?0:1)'; then
-            node scripts/export-static-data.js --scope "$(node scripts/due-sources.js)"
+            node scripts/export-static-data.js --scope "$(node scripts/due-sources.js)" --check-release
           fi
 
       - name: Run description translation checks

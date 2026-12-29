@@ -1,3 +1,20 @@
+// Checks may be more recent than the last complete download. Never infer a
+// successful check from a translation job or a failed refresh attempt.
+export function htsFreshness(state, now = Date.now()) {
+  const checked = Date.parse(state?.lastCheckedAt || state?.lastSyncAt);
+  const full = Date.parse(state?.lastSyncAt);
+  if (state?.status === "error") return {level:"error", text:"税表更新失败，沿用上次数据"};
+  if (![checked, full].every(Number.isFinite) || Math.max(checked,full) > now + 60000)
+    return {level:"warning", text:"税表检查时间待核"};
+  const age = Math.max(0,Math.floor((now - checked) / 60000));
+  const since = age < 60 ? age + " 分钟" : Math.floor(age / 60) + " 小时 " + age % 60 + " 分钟";
+  const level = age >= 90 || now - full >= 7*3600000 ? "error" :
+    age >= 45 || now - full >= 6.5*3600000 ? "warning" : "ok";
+  const mode = state.detail?.checkMode === "unchanged" ? "版本未变" : "全量更新";
+  const hint = level === "error" ? "长时间未更新，请核对 USITC" : level === "warning" ? "已延迟" : mode;
+  return {level, text:"HTS " + since + "前检查 · " + hint};
+}
+
 // Inspect what was published, separately from whether the last job completed.
 export function sourceHealth(source, now = Date.now()) {
   const { id, state = {} } = source;
@@ -16,7 +33,8 @@ export function sourceHealth(source, now = Date.now()) {
   if (source.checkFailed) notes.push("最近一次官方比对失败");
   const retained = detail.retainedPreviousRows || detail.retainedPreviousEntries || detail.retainedPreviousRules;
   const status = state.status || "pending";
-  const expired = Date.parse(state.nextSyncAt) < now;
+  const grace = ["htsStatus","chapter99","chinaTariffs301"].includes(id) ? 15 * 60000 : 0;
+  const expired = Date.parse(state.nextSyncAt) + grace < now;
   if (status === "error" || status === "warning") notes.push(state.message || "来源需复核");
   if (retained) notes.push("本次沿用上次可用数据");
   if (expired && status !== "running") notes.push("已超过预计检查时间");
