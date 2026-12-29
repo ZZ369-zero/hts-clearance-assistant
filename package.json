@@ -21,7 +21,7 @@
     "check:descriptions": "node scripts/check-description-translations.js",
     "check:search-catalog": "node scripts/check-search-catalog-coverage.js",
     "check:search-ranking": "node scripts/check-search-ranking.js",
-    "check:certifications": "node scripts/check-certification-rules.js",
+    "check:certifications": "node scripts/check-certification-rules.js && python scripts/check-flag-workbooks.py && node scripts/check-flag-evidence.js",
     "check:hts-statistical-notes": "node scripts/check-chapter91-statistical-notes.js",
     "audit:data": "node scripts/audit-data.js",
     "check:policy-sentinel": "node scripts/policy-sentinel-check.js && node scripts/audit-data.js",

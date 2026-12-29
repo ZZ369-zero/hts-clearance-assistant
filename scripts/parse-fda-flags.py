@@ -2,13 +2,9 @@
 import argparse
 import hashlib
 import json
-import re
 import sys
-import urllib.request
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-
-import xlrd
+from flag_workbook import download, parse_workbook
 
 
 OFFICIAL_URL = "https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags"
@@ -59,7 +55,7 @@ def main():
     for flag, metadata in FLAG_META.items():
         url = LIST_URL_TEMPLATE.format(flag=flag)
         payload, last_modified = download(url, args.timeout)
-        rows, sheet_name, dataset_date = parse_workbook(payload)
+        rows, sheet_name, dataset_date = parse_workbook(payload, flag)
         total_rows += len(rows)
 
         flags[flag] = {
@@ -80,9 +76,9 @@ def main():
         })
 
         for hts, description in rows:
-            records = codes.setdefault(hts, [])
-            if not any(record["flag"] == flag for record in records):
-                records.append({"flag": flag, "description": description})
+            if hts in codes:
+                raise ValueError(f"Conflicting FDA flags for {hts}")
+            codes[hts] = [{"flag": flag, "description": description}]
 
     snapshot = {
         "generatedAt": generated_at,
@@ -99,66 +95,6 @@ def main():
         "codes": dict(sorted(codes.items())),
     }
     json.dump(snapshot, sys.stdout, ensure_ascii=False, separators=(",", ":"))
-
-
-def download(url, timeout):
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "hts-clearance-assistant/1.0 (+https://github.com/ZZ369-zero/hts-clearance-assistant)",
-            "Accept": "application/vnd.ms-excel,application/octet-stream;q=0.9,*/*;q=0.8",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = response.read()
-        last_modified = normalize_http_date(response.headers.get("Last-Modified"))
-    if len(payload) < 1024:
-        raise RuntimeError(f"Downloaded file is unexpectedly small: {url}")
-    return payload, last_modified
-
-
-def parse_workbook(payload):
-    workbook = xlrd.open_workbook(file_contents=payload)
-    sheet = workbook.sheet_by_index(0)
-    rows = []
-
-    for row_index in range(1, sheet.nrows):
-        raw_code = sheet.cell_value(row_index, 0)
-        hts = normalize_hts(raw_code)
-        if len(hts) not in (8, 10):
-            continue
-        description = ""
-        if sheet.ncols > 1:
-            description = str(sheet.cell_value(row_index, 1) or "").strip()
-        rows.append((hts, description))
-
-    dataset_date = ""
-    match = re.search(r"(\d{1,2})-(\d{1,2})-(\d{4})", sheet.name)
-    if match:
-        month, day, year = match.groups()
-        dataset_date = f"{year}-{int(month):02d}-{int(day):02d}"
-    return rows, sheet.name, dataset_date
-
-
-def normalize_hts(value):
-    # Chapter 98 includes explicit eight-digit headings, e.g. "9801.00.11".
-    if isinstance(value, str) and re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", value.strip()):
-        return value.strip().replace(".", "")
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value)).zfill(10)
-    digits = re.sub(r"\D", "", str(value or ""))
-    if 1 <= len(digits) < 10:
-        digits = digits.zfill(10)
-    return digits
-
-
-def normalize_http_date(value):
-    if not value:
-        return ""
-    try:
-        return parsedate_to_datetime(value).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    except (TypeError, ValueError):
-        return value
 
 
 if __name__ == "__main__":

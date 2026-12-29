@@ -1,3 +1,4 @@
+import { flagAudit, flagGroups } from "../public/flag-evidence.js";
 import { scopeAudit } from "../public/adcvd-evidence.js";
 import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { china301Note20gSeatingOverrides } from "./note20g.js";
@@ -147,12 +148,14 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   const aliases = unique(ad.entries.filter(r => !prefixes.has(r.htsDigits) && r.htsAliases?.some(a => prefixes.has(a))).map(r=>r.htsDigits));
   record("adcvdLocal", "按原始编码及前缀核对 · 其中 " + aliases.length + " 项另有可查别名",
     ad.entries.filter(r => !r.caseNumbers?.length || !r.htsDigits), absent(ad.entries.map(r => r.htsDigits)));
-  for (const [id, key, expected] of [["epaFlags","epa-flags",["EP3","EP5"]],["fdaFlags","fda-flags",["FD1","FD2","FD3","FD4"]]]) {
-    const data = read(key), codes = Object.keys(data.codes);
-    record(id, expected.join(" / ") + " · 核对编码位数、标记及源表日期",
-      [...expected.filter(flag => !validDate(data.flags[flag]?.datasetDate) || !data.flags[flag]?.count),
-       ...codes.filter(c => !/^(?!00)\d{8}(?:\d{2})?$/.test(c) || !data.codes[c].length ||
-        data.codes[c].some(r => !expected.includes(r.flag)))], absent(codes), "第三方逐码数据，官方说明仅供交叉核对");
+  for (const id of Object.keys(flagGroups)) {
+    const data = read(id==="epaFlags" ? "epa-flags" : "fda-flags");
+    const {lists,issues} = flagAudit(id,data,prefixes,now);
+    const total = key=>lists.reduce((n,item)=>n+item[key],0);
+    const summary = "CustomsInfo 共 " + data.count + " 条 · 现行十位号 " + total("exact") +
+      " · 八位提示 " + total("broad") + " · 未在现行 HTS 列出 " + total("missing");
+    record(id,summary,issues,absent(Object.keys(data.codes)),"第三方税号清单，需按实际商品复核");
+    checks[id].flagLists = lists;
   }
   const translations = read("translations");
   record("translations", "英文原文与中文格式检查，不代表逐条人工审校",

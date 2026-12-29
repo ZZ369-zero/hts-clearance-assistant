@@ -1,3 +1,4 @@
+import { checkedFlagNotice, listUrl } from "./flag-evidence.js?v=20261230-5";
 import { certificationCatalog } from "./certification-catalog.js?v=20261229-2";
 
 const statusMeta = {
@@ -37,7 +38,7 @@ export function matchCertificationRules(row, context = {}) {
     })
     .filter(Boolean);
   const epaFlagMatches = matchEpaFlagRules(htsDigits, context?.epaFlags);
-  const fdaFlagMatches = matchFdaFlagRules(htsDigits, context?.fdaFlags);
+  const fdaFlagMatches = matchFdaFlagRules(htsDigits, context?.fdaFlags, context?.fdaReview);
 
   return [...epaFlagMatches, ...fdaFlagMatches, ...catalogMatches]
     .filter((item, index, matches) => {
@@ -48,22 +49,23 @@ export function matchCertificationRules(row, context = {}) {
 }
 
 function matchEpaFlagRules(htsDigits, snapshot) {
-  if (!htsDigits || !snapshot?.codes) {
+  if (!/^\d{10}$/.test(htsDigits) || !snapshot?.codes) {
     return [];
   }
 
-  const records = snapshot.codes[htsDigits] || [];
+  const records = (snapshot.codes[htsDigits] || []).filter(r=>["EP3","EP5"].includes(r?.flag));
   return records.map((record) => {
     const flag = String(record.flag || "").toUpperCase();
     const meta = snapshot.flags?.[flag] || {};
-    const datasetDate = meta.datasetDate || snapshot.generatedAt?.slice(0, 10) || "";
+    const datasetDate = meta.datasetDate || "";
     const listDescription = String(record.description || "").trim();
     const flagGuidance = getEpaFlagGuidance(flag, snapshot);
 
     return {
       id: `epa-flag-${flag.toLowerCase()}`,
       sequence: 4.8,
-      agency: "EPA / CBP ACE",
+      agency: "EPA · CustomsInfo 税号表",
+      flagSource:{flag, date:datasetDate, url:listUrl(flag)},
       nameZh: meta.nameZh || `${flag} 可能需要 EPA 进口申报`,
       nameEn: meta.nameEn || `${flag} EPA Import Filing May Be Required`,
       category: "pga",
@@ -71,7 +73,7 @@ function matchEpaFlagRules(htsDigits, snapshot) {
       suppresses: flag === "EP5" ? ["epa-pesticide-noa"] : [],
       summary: flagGuidance.summary,
       explanation: [
-        meta.meaningZh || `${flag} 是 EPA/CBP ACE 的精确 HTS 监管标志。`,
+        "税号来自 CustomsInfo，EPA 官方说明用于核对申报范围。",
         flagGuidance.explanation,
         listDescription ? `清单描述：${listDescription}` : "",
         flagGuidance.reviewNote
@@ -108,29 +110,37 @@ function getEpaFlagGuidance(flag, snapshot) {
   };
 }
 
-function matchFdaFlagRules(htsDigits, snapshot) {
+function matchFdaFlagRules(htsDigits, snapshot, review) {
   if (!htsDigits || !snapshot?.codes) {
     return [];
   }
 
+  if (!/^\d{8}(?:\d{2})?$/.test(htsDigits)) return [];
   const prefix = htsDigits.slice(0, 8);
-  const broad = htsDigits.length === 10 && !snapshot.codes[htsDigits] && snapshot.codes[prefix];
-  const records = broad || snapshot.codes[htsDigits] || [];
+  const full = htsDigits.length===10 ? snapshot.codes[htsDigits] : null;
+  const broad = !full?.length;
+  const records = (broad ? snapshot.codes[prefix] : full) || [];
+  if (records.length!==1 || !/^FD[1-4]$/.test(records[0]?.flag)) return [];
   return records.map((record) => {
     const flag = String(record.flag || "").toUpperCase();
     const meta = snapshot.flags?.[flag] || {};
-    const datasetDate = meta.datasetDate || snapshot.generatedAt?.slice(0, 10) || "";
+    const datasetDate = meta.datasetDate || "";
     const listDescription = String(record.description || "").trim();
-    const sourceNote = snapshot.source?.noteZh || "";
+    const notice = !broad && checkedFlagNotice(snapshot,htsDigits,flag,review);
+    const label = ({FD1:"是否需要 FDA 入境数据取决于用途", FD2:"非食品入境数据提示",
+      FD3:"是否需要食品预先通知取决于用途", FD4:"食品预先通知和入境数据提示"})[flag];
+    const sourceNote = notice ? "该标记与所引 CBP 历史公告一致，仍需核对申报当日 ACE 要求。" :
+      "CustomsInfo 提供税号清单，FDA 说明用于核对标记含义，未逐号取得 ACE 确认。";
 
     return {
       id: `fda-flag-${flag.toLowerCase()}`,
       sequence: 4.9,
-      agency: "FDA / CBP",
-      nameZh: broad ? `${flag} 上级税号提示，需核对商品` : meta.nameZh || `${flag} FDA 入境数据提示`,
+      agency: "FDA · CustomsInfo 税号表",
+      flagSource:{flag, date:datasetDate, url:listUrl(flag), notice:notice || null},
+      nameZh: broad ? `${flag} 上级税号提示，需核对商品` : `${flag} ${label}`,
       nameEn: meta.nameEn || `${flag} FDA Entry Data Flag`,
       category: "pga",
-      status: broad ? "review" : meta.status || "review",
+      status: broad || snapshot.retainedPreviousRows || (meta.status==="high" && !notice) ? "review" : meta.status || "review",
       suppresses: broad ? [] : [
         "fda-food-cosmetic-medical",
         "fda-prior-notice-fd4",
@@ -143,7 +153,7 @@ function matchFdaFlagRules(htsDigits, snapshot) {
         "fda-veterinary-vme-fd1-fd2"
       ],
       summary: [
-        broad ? "清单仅列八位税号，不能据此确认十位商品的申报义务。" : meta.meaningZh || `${flag} FDA 入境申报标志。`,
+        broad ? "清单仅列八位税号，不能据此确认十位商品的申报义务。" : `${flag} 标记含义（适用时） · ${meta.meaningZh || label}`,
         listDescription ? `清单描述：${listDescription}` : ""
       ].filter(Boolean).join(" "),
       explanation: [

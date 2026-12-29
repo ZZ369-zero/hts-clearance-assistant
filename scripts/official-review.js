@@ -1,3 +1,4 @@
+import { compareBulletins } from "./flag-review.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -55,6 +56,12 @@ export async function policyKeys(selected) {
     result["232 车辆"] = vehicles.flatMap(list => list.codes.map(r => list.id + "/" + r.hts));
     result["232 车辆征免条件"] = vehicles.map(list =>
       [list.id, list.chapter99, list.zeroDutyChapter99, list.rate, list.effectiveFrom].join("/"));
+  }
+  for (const [id,name] of [["epaFlags","epa"],["fdaFlags","fda"]]) {
+    if (!selected.includes(id)) continue;
+    const data = await read(name+"-flags");
+    result[name.toUpperCase()+" 监管标记"] = Object.entries(data.codes)
+      .flatMap(([code,rows])=>rows.map(r=>code+" / "+r.flag));
   }
   if (selected.includes("forcedLaborExemptions")) {
     const rules = Object.entries((await read("forced-labor-exemptions")).rules);
@@ -225,10 +232,18 @@ export async function updateReview(selected, before = {}, useExisting = false, h
         sources = [await python("fda-reference.py")];
         fallback = true;
       }
+      const active = new Set((await read("hts-search-index")).value.map(r=>r.htsno.replace(/\D/g,"")));
+      const data = await read(key==="fdaFlags" ? "fda-flags" : "epa-flags");
+      const cbp = await compareBulletins(key,data,active);
+      const matches = cbp.samples.filter(r=>r.status==="agrees").length;
+      const comparison = key==="fdaFlags" ? "CBP 公告抽查 " + cbp.samples.length + " 个十位税号，其中 " +
+        matches + " 个与现行税号和源表标记一致。" : "CBP 公告只核对 EPA 标记类别，不提供逐号确认。";
       const changed = sources.some(item => prior.sources?.some(a => a.url === item.url && a.digest !== item.digest));
       const changedAt = changed ? now : prior.changedAt;
-      return { sources, fallback, changedAt, url: sources[0].url, partial: true,
-        text: (fallback ? "FDA 网页不可用，已核对官方操作手册中的 FD 标记。" : "已检查 " + sources.length + " 个官方说明页。") + "HTS 标记来自 CustomsInfo，未由官方逐码核实。" +
+      return { ...cbp, sources, fallback, changedAt, url: sources[0].url, partial: true,
+        text: (fallback ? "FDA 网页不可用，已核对官方操作手册中的 FD 标记。" : "已检查 " + sources.length + " 个官方说明页。") + comparison +
+          (cbp.failedBulletins.length ? "有 " + cbp.failedBulletins.length + " 份 CBP 公告需重查。" : "") +
+          "税号清单来自 CustomsInfo，未获 ACE 全量逐号确认。" +
           (changedAt ? " 说明页于 " + changedAt.slice(0,10) + " 检测到更新，请复核。" : "") };
     });
   }

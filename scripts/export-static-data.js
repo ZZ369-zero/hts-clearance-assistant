@@ -1,3 +1,4 @@
+import { validateFlagRefresh } from "../public/flag-evidence.js";
 import { feedMinutes } from "../public/source-health.js";
 import { isDeepStrictEqual } from "node:util";
 import { needsFullCheck, sameMapping } from "./hts-refresh.js";
@@ -91,8 +92,8 @@ const sourceLabels = {
   cotton: ["Cotton Import Assessment", "eCFR 7 CFR 1205", "Cotton import assessment table.", "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-XI/part-1205/subpart-ECFR80efc31412f8612"],
   adcvdOfficial: ["AD/CVD official ACCESS", "ITA ACCESS AD/CVD", "Official ACCESS status monitor.", "https://access.trade.gov/adcvd"],
   adcvdLocal: ["AD/CVD HTS match dataset", "Local AD/CVD data snapshot", "HTS match snapshot used by the static site.", "https://access.trade.gov/adcvd"],
-  epaFlags: ["EPA ACE EP3/EP5 HTS flags", "EPA / CustomsInfo public OGA lists", "EPA EP3 vehicle/engine and EP5 pesticide/device exact HTS filing prompts.", "https://www.epa.gov/importing-exporting"],
-  fdaFlags: ["FDA FD1-FD4 HTS flags", "FDA / CustomsInfo public OGA lists", "FDA flag meanings and exact HTS code lists used for FD1-FD4 entry prompts.", "https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags"],
+  epaFlags: ["EPA · EP3 / EP5 监管标记", "CustomsInfo 税号表 · EPA 官方指引", "车辆与发动机、农药及相关装置的申报提示。", "https://www.epa.gov/importing-vehicles-and-engines"],
+  fdaFlags: ["FDA · FD1 至 FD4 监管标记", "CustomsInfo 税号表 · FDA 官方指引", "十位税号匹配及八位子目提示，需核对实际用途。", "https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags"],
   translations: ["商品中文描述缓存", "本地词库与 GitHub Copilot", "中文供参考。已收录的本地译文仍需复核，归类以英文原文为准。", ""]
 };
 
@@ -913,37 +914,23 @@ async function exportAdCvd(manifest) {
   });
 }
 
+// Let refreshGroup retry and roll back the entire source, including its last
+// successful timestamp. A retained table must not appear newly downloaded.
+async function fetchFlagTable(name, previous) {
+  const result = await execFileAsync(process.env.PYTHON || "python", [path.join(__dirname,"parse-"+name+"-flags.py")], {
+    cwd:rootDir, encoding:"utf8", env:{...process.env,PYTHONIOENCODING:"utf-8"},
+    maxBuffer:16*1024*1024, timeout:4*60*1000, windowsHide:true
+  });
+  const data = JSON.parse(result.stdout);
+  validateFlagRefresh(name+"Flags",data,previous);
+  return data;
+}
+
 async function exportFdaFlags(manifest) {
   console.log("Exporting FDA FD1-FD4 HTS flag lists...");
   const filePath = path.join(dataDir, "fda-flags.json");
   const old = await readJsonSafe(filePath, null);
-  let data;
-
-  try {
-    const pythonCommand = process.env.PYTHON || "python";
-    const parserPath = path.join(__dirname, "parse-fda-flags.py");
-    const result = await execFileAsync(pythonCommand, [parserPath], {
-      cwd: rootDir,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: "utf-8"
-      },
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: 4 * 60 * 1000
-    });
-    data = JSON.parse(result.stdout);
-  } catch (error) {
-    if (!old?.codes || Object.keys(old.codes).length === 0) {
-      throw error;
-    }
-    console.warn(`FDA FD flag export failed, keeping previous snapshot: ${error.message}`);
-    data = {
-      ...old,
-      retainedPreviousRows: true,
-      warning: error.message
-    };
-  }
+  const data = await fetchFlagTable("fda",old);
 
   if (!data.codes?.["8443310000"]?.some((record) => record.flag === "FD1")) {
     throw new Error("FDA FD flag export failed sentinel: 8443.31.0000 is not present in FD1.");
@@ -971,33 +958,7 @@ async function exportEpaFlags(manifest) {
   console.log("Exporting EPA ACE EP3/EP5 HTS flag lists...");
   const filePath = path.join(dataDir, "epa-flags.json");
   const old = await readJsonSafe(filePath, null);
-  let data;
-
-  try {
-    const pythonCommand = process.env.PYTHON || "python";
-    const parserPath = path.join(__dirname, "parse-epa-flags.py");
-    const result = await execFileAsync(pythonCommand, [parserPath], {
-      cwd: rootDir,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: "utf-8"
-      },
-      maxBuffer: 8 * 1024 * 1024,
-      timeout: 4 * 60 * 1000
-    });
-    data = JSON.parse(result.stdout);
-  } catch (error) {
-    if (!old?.codes || Object.keys(old.codes).length === 0) {
-      throw error;
-    }
-    console.warn(`EPA EP3/EP5 flag export failed, keeping previous snapshot: ${error.message}`);
-    data = {
-      ...old,
-      retainedPreviousRows: true,
-      warning: error.message
-    };
-  }
+  const data = await fetchFlagTable("epa",old);
 
   if (!data.codes?.["8509805095"]?.some((record) => record.flag === "EP5")) {
     throw new Error("EPA EP5 flag export failed sentinel: 8509.80.5095 is not present in EP5.");
@@ -1156,7 +1117,7 @@ function mergeSources(existing, selected, counts) {
     for (const id of config.ids) {
       const labels = sourceLabels[id] || [id, id, ""];
       const current = byId.get(id) || {};
-      const refreshConfiguredLabel = id === "section232" || id === "translations";
+      const refreshConfiguredLabel = ["section232","translations","epaFlags","fdaFlags"].includes(id);
       const existingState = current.state || {};
       const existingDetail = existingState.detail || {};
       const preserveNonOkStatus = existingState.status && existingState.status !== "ok";
@@ -1164,7 +1125,7 @@ function mergeSources(existing, selected, counts) {
         id,
         name: refreshConfiguredLabel ? labels[0] : current.name || labels[0],
         sourceName: refreshConfiguredLabel ? labels[1] : current.sourceName || labels[1],
-        url: current.url || labels[3] || "",
+        url: (id==="epaFlags" || id==="fdaFlags") ? labels[3] : current.url || labels[3] || "",
         description: refreshConfiguredLabel ? labels[2] : current.description || labels[2],
         intervalMinutes: config.minutes,
         state: {
@@ -1323,6 +1284,7 @@ async function startServer() {
       HOST: "127.0.0.1",
       NODE_ENV: "production"
     },
+    windowsHide:true,
     stdio: ["ignore", "pipe", "pipe"]
   });
 

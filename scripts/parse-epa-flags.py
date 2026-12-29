@@ -2,13 +2,9 @@
 import argparse
 import hashlib
 import json
-import re
 import sys
-import urllib.request
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-
-import xlrd
+from flag_workbook import download, parse_workbook
 
 
 OFFICIAL_URL = "https://www.epa.gov/importing-vehicles-and-engines"
@@ -21,8 +17,8 @@ FLAG_CONFIG = {
         "status": "review",
         "nameZh": "EP3 可能需要 EPA 车辆或发动机进口申报",
         "nameEn": "EPA Vehicle or Engine Declaration May Be Required",
-        "meaningZh": "该 HTS 在 ACE 中带有 EP3 精确监管标志，装有受监管发动机的车辆、机械或设备可能需要 EPA 车辆/发动机进口申报。",
-        "meaningEn": "The HTS is flagged EP3 in ACE; an EPA vehicle or engine declaration may be required for regulated engines, vehicles, or equipment.",
+        "meaningZh": "装有受监管发动机的车辆、机械或设备可能需要 EPA 车辆/发动机进口申报。",
+        "meaningEn": "An EPA vehicle or engine declaration may be required for regulated engines, vehicles, or equipment.",
         "officialUrl": OFFICIAL_URL,
     },
     "EP5": {
@@ -30,8 +26,8 @@ FLAG_CONFIG = {
         "status": "review",
         "nameZh": "EP5 可能需要 EPA 农药及装置进口申报",
         "nameEn": "EPA Pesticide Notice of Arrival May Be Required",
-        "meaningZh": "该 HTS 在 ACE 中带有 EP5 精确监管标志，可能需要提交 EPA 农药及装置进口申报/到货通知。",
-        "meaningEn": "The HTS is flagged EP5 in ACE; EPA pesticide or device Notice of Arrival data may be required.",
+        "meaningZh": "可能需要提交 EPA 农药及装置进口申报/到货通知。",
+        "meaningEn": "EPA pesticide or device Notice of Arrival data may be required.",
         "officialUrl": PESTICIDE_OFFICIAL_URL,
     },
 }
@@ -50,7 +46,7 @@ def main():
 
     for flag, config in FLAG_CONFIG.items():
         payload, last_modified = download(config["url"], args.timeout)
-        rows, sheet_name, dataset_date = parse_workbook(payload)
+        rows, sheet_name, dataset_date = parse_workbook(payload, flag)
         total_rows += len(rows)
         for hts, description in rows:
             codes.setdefault(hts, []).append({"flag": flag, "description": description})
@@ -89,60 +85,6 @@ def main():
         "codes": dict(sorted(codes.items())),
     }
     json.dump(snapshot, sys.stdout, ensure_ascii=False, separators=(",", ":"))
-
-
-def download(url, timeout):
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "hts-clearance-assistant/1.0 (+https://github.com/ZZ369-zero/hts-clearance-assistant)",
-            "Accept": "application/vnd.ms-excel,application/octet-stream;q=0.9,*/*;q=0.8",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = response.read()
-        last_modified = normalize_http_date(response.headers.get("Last-Modified"))
-    if len(payload) < 1024:
-        raise RuntimeError(f"Downloaded file is unexpectedly small: {url}")
-    return payload, last_modified
-
-
-def parse_workbook(payload):
-    workbook = xlrd.open_workbook(file_contents=payload)
-    sheet = workbook.sheet_by_index(0)
-    rows = []
-
-    for row_index in range(1, sheet.nrows):
-        hts = normalize_hts(sheet.cell_value(row_index, 0))
-        if len(hts) != 10:
-            continue
-        description = str(sheet.cell_value(row_index, 1) or "").strip() if sheet.ncols > 1 else ""
-        rows.append((hts, description))
-
-    dataset_date = ""
-    match = re.search(r"(\d{1,2})-(\d{1,2})-(\d{4})", sheet.name)
-    if match:
-        month, day, year = match.groups()
-        dataset_date = f"{year}-{int(month):02d}-{int(day):02d}"
-    return rows, sheet.name, dataset_date
-
-
-def normalize_hts(value):
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value)).zfill(10)
-    digits = re.sub(r"\D", "", str(value or ""))
-    if 1 <= len(digits) < 10:
-        digits = digits.zfill(10)
-    return digits
-
-
-def normalize_http_date(value):
-    if not value:
-        return ""
-    try:
-        return parsedate_to_datetime(value).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    except (TypeError, ValueError):
-        return value
 
 
 if __name__ == "__main__":

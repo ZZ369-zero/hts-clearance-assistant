@@ -1,5 +1,6 @@
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
+import { flagGroups, flagNotices, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261230-5";
 import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261230-232-review-3";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261230-adcvd-4";
@@ -19,7 +20,7 @@ import {
   getCertificationStatusMeta,
   matchCertificationRules,
   summarizeCertificationMatches
-} from "./certification-rule-engine.js?v=20261229-2";
+} from "./certification-rule-engine.js?v=20261230-5";
 import { expandChapter91StatisticalRows } from "./chapter91-statistical-notes.js?v=20260804-statistical-suffixes-1";
 import {
   buildClassificationCandidates,
@@ -116,6 +117,7 @@ const state = {
   forcedLaborExemptions: null,
   epaFlags: null,
   fdaFlags: null,
+  fdaReview: null,
   section122ExclusionPrefixes: [...section122FallbackExclusionPrefixes],
   section122ExclusionsSource: "内置 Annex II 兜底清单",
   descriptionTranslations: new Map(),
@@ -943,9 +945,14 @@ async function loadSyncStatus(refresh = false) {
   try {
     const data = await api(refresh ? "/api/sync/status?refresh=1" : "/api/sync/status");
     const review = await loadStaticData("source-review.json", refresh).catch(() => null);
+    state.fdaReview = review?.checks?.fdaFlags || null;
     for (const source of data.sources || []) {
       const check = review?.checks?.[source.id.startsWith("adcvd") ? "adcvd" : source.id === "chinaTariffs301" ? "ustr301" : source.id];
       source.checkFailed = Boolean(check?.failedAt);
+      if (flagGroups[source.id] && data.staticMode) {
+        source.reviewIssue = flagReviewIssue(source.id,check,source.state?.detail?.fetchedAt);
+        if (source.id==="fdaFlags" && (source.state?.status!=="ok" || source.reviewIssue)) state.fdaReview = null;
+      }
       if (source.id === "section232" && data.staticMode && source.audit) {
         const noteTables = transferEvidence(check, data.release);
         source.audit = { ...source.audit, noteTables };
@@ -1033,6 +1040,19 @@ function renderSyncStatus(data) {
   }
 }
 
+function renderFlagSamples(check) {
+  if (!check?.bulletinIds?.length && !check?.failedBulletins?.length) return "";
+  const items = flagNotices.filter(n=>check.bulletinIds?.includes(n.id) || check.failedBulletins?.includes(n.id));
+  const lines = items.map(n=>{
+    const samples = (check.samples || []).filter(s=>s.id===n.id);
+    const result = check.failedBulletins?.includes(n.id) ? "本次核查失败" : !n.groups.length ?
+      "EP3、EP5 类别说明，未公布对应的逐号清单" :
+      samples.map(s=>`${formatStaticHtsDigits(s.code)} · ${s.flag} · ${s.status==="agrees" ? "一致" : s.status==="historical" ? "非现行号" : "标记差异待核"}`).join(" / ");
+    return `<p><a href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer">${n.date} · CBP ${n.id} ↗</a><br>${escapeHtml(result)}</p>`;
+  });
+  return `<details><summary>查看 CBP 公告核查记录（${items.length}）</summary>${lines.join("")}</details>`;
+}
+
 function renderOfficialReview(review) {
   if (!review?.checks) {
     els.reviewStatus.textContent = "官方来源比对记录暂不可用，请复核基础数据。";
@@ -1047,7 +1067,7 @@ function renderOfficialReview(review) {
     const url = key === "section232" ? notePdf(check?.release) : check?.url;
     const safe = /^https:\/\/(?:www\.(?:whitehouse|epa|fda|govinfo|federalregister)|access\.trade|hts\.usitc)\.gov\//.test(url || "");
     return `<div><strong>${label}</strong> · ${check?.failedAt ? "本次获取失败 · " : ""}${escapeHtml(formatTime(check?.checkedAt))}
-      <p>${escapeHtml(message)} ${safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}</p>${notices}</div>`;
+      <p>${escapeHtml(message)} ${safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}</p>${notices}${renderFlagSamples(check)}</div>`;
   });
   const until = review.verified301Through;
   const days = (Date.parse(until) - Date.parse(easternDay())) / 86400000;
@@ -1116,6 +1136,12 @@ function renderAuditDetails(audit) {
   const group = (title, list, render) => {
     if (list.length) sections.push(`<details><summary>${escapeHtml(title)}（${list.length}）</summary>${list.map(render).join("")}</details>`);
   };
+  group("源表版本与现行 HTS 核对",audit.flagLists || [],r=>{
+    const age = Math.floor((Date.now()-Date.parse(r.date))/86400000);
+    const elapsed = Number.isFinite(age) && age>=0 ? " · 距今 " + age + " 天" : " · 日期待核";
+    return `<p><a href="${escapeHtml(listUrl(r.flag))}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.flag)} · CustomsInfo 源表 XLS ↗</a>
+      <br>${escapeHtml(r.date)}${elapsed}<br>十位号 ${Number(r.exact)} · 八位提示 ${Number(r.broad)} · 未列 ${Number(r.missing)}</p>`;
+  });
   if (audit.categories?.length) {
     sections.push("<span>按线索分组。关联案号仅供核查，不能据此扩大征税范围。</span>");
     for (const {label} of audit.categories) group(label, rows.filter(r=>r.category===label), renderReviewRow);
@@ -2175,7 +2201,8 @@ function renderDetail(row) {
   state.certificationMatches = matchCertificationRules(row, {
     query: getCertificationContextQuery(),
     epaFlags: state.epaFlags,
-    fdaFlags: state.fdaFlags
+    fdaFlags: state.fdaFlags,
+    fdaReview: state.fdaReview
   });
   renderCertificationPanel(row);
 
@@ -2443,12 +2470,14 @@ function renderCertificationPanel(row) {
 
 function renderCertificationItem(match, index) {
   const meta = getCertificationStatusMeta(match.status);
+  const source = match.flagSource;
+  const extra = source ? `<small>${source.notice ? "与 CBP 历史公告一致" : "第三方表 · 申报前核对 ACE"} · 源表 ${escapeHtml(source.date || "日期待核")}</small>` : "";
   return `
     <details class="certification-item ${escapeHtml(meta.className)}">
       <summary>
         <span>
           <strong>${escapeHtml(index + 1)}. ${escapeHtml(match.nameZh)}</strong>
-          <small>${escapeHtml(match.agency)} · ${escapeHtml(match.nameEn)}</small>
+          <small>${escapeHtml(match.agency)} · ${escapeHtml(match.nameEn)}</small>${extra}
         </span>
         <em>${escapeHtml(meta.label)}</em>
       </summary>
@@ -2456,7 +2485,9 @@ function renderCertificationItem(match, index) {
         <p>${escapeHtml(match.summary)}</p>
         <p>${escapeHtml(match.explanation)}</p>
         <small>命中依据：${escapeHtml(match.matchedBy || "HTS/关键词规则")}</small>
-        <a href="${escapeHtml(match.sourceUrl)}" target="_blank" rel="noopener noreferrer">官方来源：${escapeHtml(match.sourceName)}</a>
+        ${source ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">CustomsInfo 税号表 XLS ↗</a>` : ""}
+        ${source?.notice ? `<a href="${escapeHtml(source.notice.url)}" target="_blank" rel="noopener noreferrer">CBP ${source.notice.id} · ${source.notice.date} ↗</a>` : ""}
+        <a href="${escapeHtml(match.sourceUrl)}" target="_blank" rel="noopener noreferrer">官方指引 · ${escapeHtml(match.sourceName)}</a>
       </div>
     </details>
   `;

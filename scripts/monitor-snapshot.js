@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chapterIssues, intervals } from "./monitor-health.js";
 import { chapter99Period } from "../public/ustr-301-exclusion-engine.js";
+import { flagReviewIssue } from "../public/flag-evidence.js";
 import { transferEvidence } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
 
@@ -23,7 +24,7 @@ const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
   "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","epa-flags","fda-flags",
-  "translations","source-review","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85"];
+  "translations","source-review","chapters/30","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85"];
 
 // Keep duplicate headings and all duty columns. Do not silently adopt a changed baseline.
 export function rates(read) {
@@ -86,6 +87,12 @@ export function verifySnapshot(m, read, now) {
   if (!livePeriod?.agrees || !review.chapter99PeriodAgrees || livePeriod.from!==review.chapter99From ||
       livePeriod.through!==review.chapter99Through || livePeriod.through!==review.verified301Through)
     problems.push("9903.88.69 第 99 章原文与核实期限不一致");
+  for (const [id,name] of [["epaFlags","epa-flags"],["fdaFlags","fda-flags"]]) {
+    const issue = flagReviewIssue(id,review.checks?.[id],read(name).generatedAt,now);
+    if (issue) problems.push(id+" "+issue);
+    if (!isDeepStrictEqual(checks[id].flagLists,m.integrity?.[id]?.flagLists))
+      problems.push(id+" 税号统计与源表不一致");
+  }
   if (!transferEvidence(review.checks?.section232, m.release?.name, now))
     problems.push("Section 232 第 99 章换号核查失败、版本不符或已过期");
   const ustr = review.checks?.ustr301;

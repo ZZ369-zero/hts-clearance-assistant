@@ -19,7 +19,7 @@ for (const match of appSource.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";
 }
 assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
-appSource += `\n;globalThis.page = { state, els, api, changeOrigin, loadPolicyRules, loadForcedLaborExemptions,
+appSource += `\n;globalThis.page = { state, els, api, changeOrigin, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
   calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
@@ -201,6 +201,19 @@ assert.match(feeEls.reviewStatus.innerHTML, /官方来源核对与变更提醒/)
 assert.match(feeEls.reviewStatus.innerHTML, /CustomsInfo/);
 assert.match(feeEls.reviewStatus.innerHTML, /白宫 Annex II/);
 assert.match(feeEls.reviewStatus.innerHTML, /对华排除延期跟踪/);
+const { page: flagPage } = await openPage({date:new Date().toISOString()});
+await Promise.all([flagPage.loadSyncStatus(),flagPage.loadEpaFlags(),flagPage.loadFdaFlags()]);
+assert.match(flagPage.els.syncSourceList.innerHTML,/源表版本与现行 HTS 核对/);
+assert.match(flagPage.els.reviewStatus.innerHTML,/CBP 公告核查记录/);
+for (const code of ["8428330000","8509805095","8443310000","3001900150"]) {
+  const response = await flagPage.api("/api/search?q="+code);
+  const item = response.value.find(r=>r.htsno.replaceAll(".","")===code);
+  flagPage.renderDetail(item);
+  const html = flagPage.els.certificationList.innerHTML;
+  assert.match(html,/CustomsInfo 税号表 XLS/);
+  if(code==="3001900150" && flagPage.state.fdaReview) assert.match(html,/CBP 68290408/);
+  else assert.match(html,/申报前核对 ACE/);
+}
 const { page: itaPage } = await openPage({date:"2026-12-30T00:00:00Z"});
 await itaPage.loadSyncStatus();
 const cards = itaPage.els.syncSourceList.innerHTML;
