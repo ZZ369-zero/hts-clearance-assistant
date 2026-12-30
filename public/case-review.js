@@ -1,5 +1,5 @@
 // The case index exposes evidence references only, never an applicable rate.
-import { companyRows, depositReview, depositProductName } from "./deposit-review.js?v=20261231-8";
+import { companyRows, depositReview, depositProductName } from "./deposit-review.js?v=20261231-9";
 import { noticeFor, dispositionFor } from "./notice-hts.js?v=20261231-7";
 
 const docket = /^[AC]-570-\d{3}$/;

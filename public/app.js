@@ -1,11 +1,11 @@
-import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-8";
-import { companyRows, tableFor, depositContext } from "./deposit-review.js?v=20261231-8";
+import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-9";
+import { companyRows, tableFor, depositContext, depositStage } from "./deposit-review.js?v=20261231-9";
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, flagNotices, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261230-5";
 import { splitGuide, transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-review-6";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-8";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-9";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -248,6 +248,10 @@ const els = {
   cottonWeightKg: document.querySelector("#cottonWeightKg"),
   adCvdRate: document.querySelector("#adCvdRate"),
   cvdRate: document.querySelector("#cvdRate"),
+  adBasis: document.querySelector("#adBasis"),
+  adWeightKg: document.querySelector("#adWeightKg"),
+  adWeightField: document.querySelector("#adWeightField"),
+  adValueLabel: document.querySelector("#adValueLabel"),
   exciseAmount: document.querySelector("#exciseAmount"),
   pgaFeeAmount: document.querySelector("#pgaFeeAmount"),
   feeMatchPanel: document.querySelector("#feeMatchPanel"),
@@ -786,7 +790,17 @@ function clearEstimate(message) {
   els.taxBreakdown.textContent = message;
 }
 
+function resetAdBasis() {
+  const kg = els.adBasis.value === "kg";
+  els.adValueLabel.textContent = kg ? "反倾销 AD 美元/公斤" : "反倾销 AD %";
+  els.adWeightField.classList.toggle("hidden", !kg);
+  els.adWeightKg.value = "0";
+  els.adCvdRate.value = "0";
+}
+
 function resetProductInputs() {
+  els.adBasis.value = "percent";
+  resetAdBasis();
   state.currentResult = null;
   state.piece = null;
   els.pieceCount.value = "";
@@ -861,6 +875,10 @@ function bindEvents() {
   els.casePanel.addEventListener("toggle", () => {
     if (els.casePanel.open) loadCasePanel();
   });
+  els.adBasis.addEventListener("change", ()=>{
+    resetAdBasis();
+    calculate();
+  });
   els.caseSearch.addEventListener("input", renderCasePanel);
   els.companySearch.addEventListener("input", renderCasePanel);
   els.adMatches.addEventListener("input", event=>{
@@ -910,6 +928,7 @@ function bindEvents() {
     els.cottonFeeRate,
     els.cottonWeightKg,
     els.adCvdRate,
+    els.adWeightKg,
     els.cvdRate,
     els.exciseAmount,
     els.pgaFeeAmount,
@@ -1156,9 +1175,11 @@ async function loadCasePanel() {
     state.caseRows = rows;
     const reviewed = rows.filter(r=>tableFor(r.deposit));
     const named = reviewed.reduce((n,r)=>n+companyRows(r.deposit).length,0);
-    const paused = rows.filter(r=>r.deposit?.paused).length;
+    const paused = rows.filter(r=>r.deposit?.paused && !r.deposit.held).length;
+    const held = rows.filter(r=>r.deposit?.held).length;
     state.depositCount = reviewed.length + " 案有公告表，共 " + named + " 条企业或产销组合记录" +
-      (paused ? "，另有 " + paused + " 案暂停展示比例" : "");
+      (paused ? "，另有 " + paused + " 案暂停展示比例" : "") +
+      (held ? "，" + held + " 案待核执行依据" : "");
     renderCasePanel();
   } catch {
     if (seq===caseRequest) els.caseCount.textContent = "案件索引读取失败，请收起后重新打开。";
@@ -1268,6 +1289,8 @@ function renderAuditDetails(audit) {
     group(label,(audit.scopeRows || []).filter(x=>x.type===type),r=>
       `<p>${caseLink(r.id)} · ${escapeHtml(formatStaticHtsDigits(r.code))}${r.retained ? " · 沿用旧记录" : ""}</p>`);
   }
+  group("企业保证金公告 · 执行依据待核",audit.deposits?.pending || [],r=>
+    '<p>' + caseLink(r.id) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
   group("企业保证金公告 · 暂停引用",audit.deposits?.paused || [],r=>
     '<p>' + caseLink(r.id) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
   group("历史案件 · 不用于税号匹配",(audit.withoutHts || []).filter(r=>r.disposition),r=>{
@@ -2740,6 +2763,8 @@ async function loadAdditionalDuties(row) {
         ? "AD/CVD 调查公告提及该税号，当前适用状态待核，未自动计税。"
         : "AD/CVD 案件线索，需逐案核对范围、排除条款和保证金率。";
     else if (adCvd.itaUnavailable) state.adAlert = "ITA 补充数据暂不可用，请人工复核。";
+    if (adCvd.value?.some(x=>x.deposit?.id==="A-570-904" && tableFor(x.deposit)))
+      state.adAlert += " 活性炭复审表按美元/公斤计收。如适用，请先选择按重量试算。";
   } catch {
     if (requestId !== state.additionalDutyRequestId) {
       return;
@@ -3356,19 +3381,28 @@ function classificationRowKey(row) {
 function renderDepositReview(review, company = "", productView = false) {
   const table = tableFor(review);
   if (!table) return '<small class="adcvd-scope case-review">' +
-    escapeHtml(review.paused || "公告版本待核") + '，暂停展示保证金率。请查看最新指令。</small>';
+    escapeHtml(review.paused || "公告版本待核") + '，暂停展示保证金率。' +
+    (review.held && /^\d{4}-\d\d-\d\d$/.test(review.date) && /^\d{4}-\d+$/.test(review.number)
+      ? '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-' +
+        review.date + '/html/' + review.number + '.htm">查看原文 ↗</a>　' : '') + cbpSearch() + '</small>';
   const ad = review.id.startsWith("A-");
-  const stage = table.preliminary ? "初裁" : ad ? "反倾销令" : "反补贴令";
+  const stage = depositStage(table,ad);
+  const perKg = table.rows[0].usdPerKg != null;
+  const order = table.followUp && table.stage==="final" ? (ad ? "反倾销令" : "反补贴令") : "";
   const link = (doc,label) => '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-' +
     doc.date + '/html/' + doc.number + '.htm">' + doc.date + ' ' + label + ' ↗</a>';
   const named = companyRows(review,company);
-  const candidates = named.length ? named.length + (ad ? " 组产销关系" : " 条企业记录") : "仅有中国统一实体率";
+  const candidates = named.length ? named.length + (perKg ? " 条出口商记录" : ad ? " 组产销关系" : " 条企业记录") : "仅有中国统一实体率";
   const line = row => {
     const who = row.group ? '<strong>' + (ad ? "中国统一实体" : "其他企业") + ' · ' + row.group + '</strong>'
+      : perKg ? '<div>出口商　' + escapeHtml(row.exporter) + '</div>'
       : ad ? '<div>生产商　' + escapeHtml(row.producer) + '</div><div>出口商　' + escapeHtml(row.exporter) + '</div>'
       : '<div>列名企业　' + escapeHtml(row.company) + '</div>';
-    return '<li>' + who + '<div class="deposit-values"><b>公告保证金率 ' + row.percent + '%</b>' +
-      (ad ? '<span>倾销幅度 ' + row.margin + '%</span>' : '') + '</div>' +
+    const value = perKg ? '公告保证金 ' + row.usdPerKg + ' 美元/公斤' : '公告保证金率 ' + row.percent + '%';
+    return '<li>' + who + '<div class="deposit-values"><b>' + value + '</b>' +
+      (row.margin ? '<span>倾销幅度 ' + row.margin + '%</span>' : '') + '</div>' +
+      (row.appendix ? '<small>' + (row.appendix==="II" ? '附录 II · 未单独审查，获单独率' :
+        '附录 III · 归入中国统一实体') + '</small>' : '') +
       (row.corrected ? '<small>已按修正初裁更正生产商，自 2026-10-01 追溯适用。</small>' : '') +
       (row.footnote ? '<small>请核对公告脚注 ' + row.footnote + (row.group ? ' 的实体范围。' : ' 的关联企业范围。') + '</small>' : '') +
       (row.adverse ? '<small>公告标注采用不利推定。</small>' : '') + '</li>';
@@ -3385,13 +3419,15 @@ function renderDepositReview(review, company = "", productView = false) {
     named.map(line).join("") + '</ul>' : "";
   const stale = Date.now() - Date.parse(review.through + "T23:59:59Z") > 2 * 86400000;
   return '<details class="deposit-review"' + (company ? " open" : "") + '><summary>保证金公告 · ' + stage +
-    (table.amendment ? "及修正" : "") + ' · ' + candidates + '</summary>' +
+    (table.amendment ? "及修正" : order ? "及" + order : "") + ' · ' + candidates + '</summary>' +
     '<p>公告检索截至 ' + escapeHtml(review.through) + (stale ? '，快照较旧' : '') + '。仅供查证，未自动计税。</p>' +
     (company ? list : "") +
     '<p>' + link(table.source,stage) + (table.amendment ? '　' + link(table.amendment,"修正初裁") : "") +
+    (table.followUp ? "　" + link(table.followUp,order || "后续公告") : "") +
     (productView ? "　" + cbpSearch() : "") + '</p>' +
     '<p>' + depositContext(review.id) + '</p><p class="deposit-caution">' +
-    (ad ? '请同时核对生产商与出口商，勿将倾销幅度当作保证金率。' : '请核对列名主体及关联企业。') +
+    (perKg ? '请按计费重量试算，勿将每公斤金额填入百分比。' :
+      ad ? '请同时核对生产商与出口商，勿将倾销幅度当作保证金率。' : '请核对列名主体及关联企业。') +
     '实际适用以商品范围、入境日及 CBP 指令为准。</p>' +
     filter + (company ? "" : list) + broad + '</details>';
 }
@@ -3729,7 +3765,7 @@ function calculate() {
   const value = readNumber(els.customsValue);
   const validFees = showFeeReference();
   els.feeHint.textContent = state.adAlert || state.cottonAssessment || state.cottonError ? "有待核项目" : "";
-  if ([els.generalRate, els.additionalRate, els.hmfRate, els.specificDuty, els.adCvdRate, els.cvdRate, els.cottonWeightKg, els.cottonFeeRate, els.exciseAmount, els.pgaFeeAmount, els.clearanceFee].some(input => readNumber(input) < 0)) return clearEstimate("金额、数量和费率不能为负数。");
+  if ([els.generalRate, els.additionalRate, els.hmfRate, els.specificDuty, els.adCvdRate, els.adWeightKg, els.cvdRate, els.cottonWeightKg, els.cottonFeeRate, els.exciseAmount, els.pgaFeeAmount, els.clearanceFee].some(input => readNumber(input) < 0)) return clearEstimate("金额、数量和费率不能为负数。");
   if (state.dutyPending) return clearEstimate("正在核对附加税项…");
   if (state.dutyError) return clearEstimate("附加税读取失败，无法提供完整估算。请刷新后重试。");
   if (!validFees) return clearEstimate("请在下方核对 499 MPF 设置。");
@@ -3753,7 +3789,11 @@ function calculate() {
   const cottonFee = els.cottonFeeEnabled.checked
     ? cottonWeight * cottonRate
     : 0;
-  const adDeposit = value * (adRate / 100);
+  const adByKg = els.adBasis.value === "kg";
+  const adWeight = readNumber(els.adWeightKg);
+  if (adByKg && Boolean(adRate) !== Boolean(adWeight))
+    return clearEstimate("按重量试算反倾销保证金时，请同时填写每公斤金额和计费重量。");
+  const adDeposit = adByKg ? adRate * adWeight : value * (adRate / 100);
   const cvdDeposit = value * (cvdRate / 100);
   const exciseAmount = readNumber(els.exciseAmount);
   const pgaFeeAmount = readNumber(els.pgaFeeAmount);
@@ -3810,7 +3850,7 @@ function calculate() {
     cottonFee,
     cottonWeight,
     cottonRate,
-    adDeposit, adRate,
+    adDeposit, adRate, adByKg, adWeight,
     cvdDeposit, cvdRate,
     exciseAmount,
     pgaFeeAmount,
@@ -3911,9 +3951,10 @@ function renderTaxBreakdown(calc) {
     {
       title: "反倾销保证金",
       subtitle: "AD cash deposit",
-      rate: "手动录入 " + formatRateNumber(calc.adRate) + "%",
+      rate: calc.adByKg ? formatDecimal(calc.adWeight,3) + " kg × $" + formatDecimal(calc.adRate,4) + "/kg"
+        : "手动录入 " + formatRateNumber(calc.adRate) + "%",
       amount: calc.adDeposit,
-      note: "按完税价格试算，请核对生产商、出口商和适用指令。"
+      note: (calc.adByKg ? "按重量" : "按完税价格") + "试算，请核对生产商、出口商和适用指令。"
     },
     {
       title: "反补贴保证金",

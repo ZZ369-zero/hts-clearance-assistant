@@ -1,5 +1,5 @@
-import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-8";
-import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-8";
+import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-9";
+import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-9";
 import { noticeMatches } from "./notice-hts.js?v=20261230-4";
 import { scopeEvidence } from "./adcvd-evidence.js?v=20261230-4";
 // ITA lists the old number under HTS Numbers and both successors in Scope of the Order.

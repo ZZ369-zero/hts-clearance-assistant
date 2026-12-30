@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美国 HTS 清关税金助手</title>
-    <link rel="stylesheet" href="./styles.css?v=20261231-review-8" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163f70'/%3E%3Cpath stroke='white' stroke-width='3' d='M9 7v18M23 7v18M9 16h14'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css?v=20261231-review-9" />
   </head>
   <body>
     <div class="app-shell">
@@ -312,9 +313,18 @@
                     计费重量 kg
                     <input id="cottonWeightKg" type="number" min="0" step="0.001" value="0" />
                   </label>
+                  <label>反倾销 AD 计费方式
+                    <select id="adBasis" aria-describedby="depositNote">
+                      <option value="percent">按完税价格（%）</option>
+                      <option value="kg">按重量（美元/公斤）</option>
+                    </select>
+                  </label>
                   <label>
-                    反倾销 AD %
+                    <span id="adValueLabel">反倾销 AD %</span>
                     <input id="adCvdRate" type="number" min="0" step="0.0001" value="0" aria-describedby="depositNote" />
+                  </label>
+                  <label class="hidden" id="adWeightField">反倾销计费重量 kg
+                    <input id="adWeightKg" type="number" min="0" step="0.001" value="0" aria-describedby="depositNote" />
                   </label>
                   <label>
                     反补贴 CVD %
@@ -329,7 +339,7 @@
                     <input id="pgaFeeAmount" type="number" min="0" step="0.01" value="0" />
                   </label>
                 </div>
-                <p id="depositNote" class="assessment-notice">双反保证金按完税价格分项试算。请核实企业组合、入境日及 CBP 指令后分别填写，勿重复录入合计率。</p>
+                <p id="depositNote" class="assessment-notice">请先核实企业组合、入境日及 CBP 指令，再按公告单位分项录入。切换方式会清空反倾销数值。反补贴按完税价格试算。</p>
                 <p id="assessmentNotice" class="assessment-notice">选择 HTS CODE 后自动检查棉费；其他专项费用可按官方或报关资料手动录入。</p>
                 <div id="feeMatchPanel" class="fee-match-panel hidden">
                   <div class="assessment-subheading">
@@ -404,6 +414,6 @@
       <div id="comparison"></div><div id="viewedList" class="library-list"></div>
     </dialog>
     <div role="status" id="actionMessage" class="action-message"></div>
-    <script src="./app.js?v=20261231-review-8" type="module"></script>
+    <script src="./app.js?v=20261231-review-9" type="module"></script>
   </body>
 </html>
