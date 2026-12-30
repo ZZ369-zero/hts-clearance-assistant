@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chapterIssues, intervals } from "./monitor-health.js";
-import { changes, rates, verifySnapshot } from "./monitor-snapshot.js";
+import { checkPublished, checkDeadlines, changes, rates, verifySnapshot } from "./monitor-snapshot.js";
 import { cycle, duration, period, due } from "./monitor-cycle.js";
 import { dueScopes } from "./due-sources.js";
 import { stats, report } from "./monitor-report.js";
@@ -89,3 +89,34 @@ assert.deepEqual(stats(start,start+period*3,events,reviews),{planned:4,completed
 assert.equal(stats(start,start+duration+1,[],{}).planned,7);
 assert.doesNotMatch(report({start},{alerts:{test:"<script>"}},events,reviews,start),/<script>/);
 console.log("Passed read-only trial, data drift, file copies, deployment, recovery and seven-day boundary tests.");
+
+for (const yml of [schedule,review]) {
+  assert.match(yml,/node-version: "24"/);
+  assert.doesNotMatch(yml,/actions\/(checkout|setup-node|setup-python|deploy-pages)@v[1-4]\b/);
+}
+const notices = read("source-review");
+const heading = chapter.value.find(r=>r.htsno==="9903.88.70");
+assert.ok(heading);
+const record = time => ({...notices,checks:{ustr301:{checkedAt:new Date(time).toISOString(),count:1,notices:[]}}});
+for (const [stamp,label] of [["2027-01-03T05:00:00Z","距截止 6 天"],["2027-01-10T04:59:59Z","今天截止"],["2027-01-10T05:00:00Z","未自动续期"]]) {
+  const time = Date.parse(stamp);
+  const result = checkDeadlines(record(time),chapter,time);
+  assert.deepEqual(result.problems,[]);
+  assert.ok(result.reminder.includes(label));
+}
+const reviewData = record(start);
+const daily = file=>checkPublished({io:{chapter:async()=>chapter.value,file},manifest:m,now:start,deep:false});
+const success=await daily(async n=>n==="source-review"?reviewData:read(n));
+assert.deepEqual(success.problems,{});
+const broken=await daily(async n=>{ if(n==="source-review") throw Error("offline"); return read(n); });
+assert.match(broken.problems.deadlineProbe,/offline/);
+for (const patch of [{count:0},{checkedAt:at(-3)},{checkedAt:at(840)},{failedAt:at(0)},{notices:[{}]}]) {
+  const data = record(start);
+  Object.assign(data.checks.ustr301,patch);
+  assert.ok(checkDeadlines(data,chapter,start).problems.length);
+}
+for (const value of [chapter.value.filter(r=>r!==heading),chapter.value.concat(heading),
+    chapter.value.map(r=>r===heading?{...r,descriptionEn:"TBD"}:r)]) {
+  assert.ok(checkDeadlines(reviewData,{value},start).problems.join().includes("9903.88.70"));
+}
+console.log("Verified 301 deadlines, missing and conflicting headings, delayed or failed notice checks.");

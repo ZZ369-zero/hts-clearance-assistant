@@ -78,13 +78,13 @@ export async function policyKeys(selected) {
 }
 
 export function exclusionBulletins(data) {
-  if (!Number.isInteger(data?.count) || !Array.isArray(data.results) ||
+  if (!Number.isInteger(data?.count) || !Array.isArray(data.results) || data.results.length !== data.count ||
       data.results.some(d=>!d?.document_number || !d.title || !d.publication_date || !d.html_url) ||
       new Set(data.results.map(d=>d.document_number)).size !== data.count ||
       !data.results.some(d=>d.document_number==="2026-22925")) throw Error("Incomplete USTR notice history");
   return data.results.filter(doc=>doc.document_number!=="2026-22925" &&
-    /china|9903\.88\.69|20\s*\(vvv\)/i.test([doc.title,doc.abstract].join(" ")) &&
-    /exclusion|extend|9903\.88\.69|20\s*\(vvv\)/i.test([doc.title,doc.abstract].join(" ")))
+    /china|9903\.88\.(?:69|70)|20\s*\((?:vvv|www)\)/i.test([doc.title,doc.abstract].join(" ")) &&
+    /exclusion|extend|9903\.88\.(?:69|70)|20\s*\((?:vvv|www)\)/i.test([doc.title,doc.abstract].join(" ")))
     .map(doc=>({date:doc.publication_date,title:doc.title,url:doc.html_url}));
 }
 

@@ -21,6 +21,10 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(set(notices), {"A-570-123", "C-570-124"})
         self.assertIn("/03/", notices["A-570-123"])
         self.assertEqual(summary["documents"], 2)
+        self.assertEqual(summary["multipleLatest"], [])
+        records[1] = page("03", "A-570-123").replace("12345/demo", "54321/second")
+        _, summary = query(*days, lambda url: records[1 if "page=2" in url else 0])
+        self.assertEqual(summary["multipleLatest"], ["A-570-123"])
         with self.assertRaises(ValueError):
             query(*days, lambda url: records[0])
         with self.assertRaises(ValueError):

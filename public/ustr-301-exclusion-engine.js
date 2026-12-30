@@ -64,7 +64,7 @@ const OFFICIAL_SOURCES = [
     url: "https://ustr.gov/sites/default/files/89%20FRN%2046948%20%28May%2030%2C%202024%29.pdf"
   },
   {
-    label: "USTR 2026 延期通知：有效至 2027-01-09",
+    label: "USTR 延期通知 · 已核实至 " + VALID_TO,
     url: "https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22925.htm"
   }
 ];
@@ -131,18 +131,37 @@ function parseHeadingDate(raw) {
 // Match the full English range in the actual Chapter 99 heading. A date in
 // another note, an impossible date or conflicting source text is not evidence.
 export function chapter99Period(row) {
-  if (row?.htsno !== EXCLUSION_CODE) return null;
+  const start = row?.htsno === EXCLUSION_CODE ? VALID_FROM : row?.htsno === "9903.88.70" ? "2024-01-01" : null;
+  if (!start) return null;
   const texts = [...new Set([row.descriptionEn,row.description].filter(Boolean))];
   const dates = texts.map(text => {
     const clean = String(text).replace(/\s+/g," ");
-    const ranges = [...clean.matchAll(/\bon or after ([a-z]+ \d{1,2}, \d{4}) and through ([a-z]+ \d{1,2}, \d{4})\b/gi)];
+    const ranges = [...clean.matchAll(/\bon or after ([a-z]+ \d{1,2}, \d{4}),? and through ([a-z]+ \d{1,2}, \d{4})\b/gi)];
     if (ranges.length !== 1) return null;
     const values = ranges[0].slice(1).map(parseHeadingDate);
     return values.every(Boolean) && values[0] <= values[1] ? values : null;
   });
   const first = dates[0];
   if (!first || dates.some(d=>!d || d[0]!==first[0] || d[1]!==first[1])) return null;
-  return {from:first[0], through:first[1], agrees:first[0]===VALID_FROM && first[1]===VALID_TO};
+  return {from:first[0], through:first[1], agrees:first[0]===start && first[1]===VALID_TO};
+}
+
+// Use the same Eastern calendar day for the page, the local trial and Actions.
+// An upcoming deadline is a reminder, never evidence of an extension.
+export function reviewUstrPeriod(review, now = Date.now()) {
+  const check = review?.checks?.ustr301;
+  const age = Number(now) - Date.parse(check?.checkedAt);
+  const day = normalizeUstrEntryDate(now);
+  const days = (Date.parse(VALID_TO) - Date.parse(day)) / 86400000;
+  const agrees = review?.chapter99PeriodAgrees === true && review.chapter99From === VALID_FROM &&
+    review.chapter99Through === VALID_TO && review.verified301Through === VALID_TO;
+  const issue = !agrees || !Number.isFinite(days) ? "第 99 章与核实期限不符或日期缺失" :
+    check?.failedAt || !Number.isFinite(age) || age < -60000 || age >= 14*3600000 ||
+    !Array.isArray(check.notices) || !(check.count > 0) ? "USTR 公告核查失败或已超时" :
+    check.notices.length ? "USTR 有新排除候选公告待核" : "";
+  const reminder = !Number.isFinite(days) ? "" : days < 0 ? "已过核实期限，未自动续期" :
+    days === 0 ? "今天截止（美东）" : days <= 30 ? "距截止 " + days + " 天" : "";
+  return {day, days, through:VALID_TO, issue, reminder};
 }
 
 export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = null, context = {}) {
@@ -180,8 +199,27 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
     const verifiedRelationship = listedExclusion && code === listedExclusion.baseCode
       && excludedBy === EXCLUSION_CODE
       && hasVerifiedListedExclusionRelationship(row, rowsByCode.get(EXCLUSION_CODE), listedExclusion.baseCode);
-    const disputedPeriod = Boolean(verifiedRelationship && !chapter99Period(rowsByCode.get(EXCLUSION_CODE))?.agrees);
-    const activeDate = Boolean(!disputedPeriod && entryDate && entryDate >= validFrom && entryDate <= VALID_TO);
+    const tracked = excludedBy === EXCLUSION_CODE || excludedBy === "9903.88.70";
+    const disputedPeriod = tracked && !chapter99Period(rowsByCode.get(excludedBy))?.agrees;
+    const expired = tracked && entryDate > VALID_TO;
+    if (expired || disputedPeriod) {
+      const status = disputedPeriod ? "期限待核" : "排除已截止";
+      const message = disputedPeriod
+        ? "第 99 章期限与已核实公告不一致或不完整，暂停自动排除。"
+        : "已过 " + VALID_TO + "（美东）的核实期限，未自动续期。";
+      nextRules.push({
+        ...rule, exclusionApplies:false, exemptionStatus:status, exemptionCode:excludedBy,
+        possibleExemptions:(rule.possibleExemptions || []).filter(x=>x.code!==excludedBy),
+        exemptionSources:sourcesFor(listedExclusion),
+        ustrProductCondition:listedExclusion?.conditionKey && code === listedExclusion.baseCode
+          ? {key:listedExclusion.conditionKey, label:listedExclusion.conditionLabel, confirmed:false, available:false, message}
+          : null,
+        ustrReview:message, summaryZh:excludedBy + " " + message + "保留基础加征项，请核对最新公告。",
+        note:message
+      });
+      continue;
+    }
+    const activeDate = Boolean(entryDate && entryDate >= validFrom && entryDate <= VALID_TO);
     const conditionConfirmed = listedExclusion?.conditionKey
       ? context.productConditions?.[listedExclusion.conditionKey] === true : true;
     const ustrProductCondition = listedExclusion?.conditionKey && code === listedExclusion.baseCode
@@ -190,9 +228,7 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
           label: listedExclusion.conditionLabel,
           confirmed: conditionConfirmed,
           available: Boolean(verifiedRelationship && isChinaOrigin && activeDate),
-          message: disputedPeriod ? "第 99 章期限与已核实公告不一致或不完整，暂停自动排除。"
-            : !entryDate ? "入境日期无效，暂不能应用排除。"
-            : entryDate > VALID_TO ? `排除已于 ${VALID_TO} 截止。`
+          message: !entryDate ? "入境日期无效，暂不能应用排除。"
             : entryDate < VALID_FROM ? `本条排除自 ${VALID_FROM} 生效。`
             : !isChinaOrigin ? "本条 301 产品排除适用于中国原产商品。"
             : !verifiedRelationship ? "官方条款读取不完整，暂不能应用排除，请刷新数据。"
@@ -223,18 +259,16 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
 
     const beforeListing = Boolean(listedExclusion?.from && entryDate && entryDate < validFrom);
     const prompt = buildUstr301ExclusionPrompt({ baseCode: code, exclusionCode: excludedBy, exclusionRow: rowsByCode.get(excludedBy), productDigits });
-    if (disputedPeriod) Object.assign(prompt, {
-      conditionZh:"请核对第 99 章原文和 USTR 最新公告。核实前保留基础加征项。",expiryLabel:"期限待核"
-    });
+    if (tracked) prompt.expiryLabel = VALID_TO;
     nextRules.push({
       ...rule,
       possibleExemptions: [...(rule.possibleExemptions || []).filter((item) => item.code !== excludedBy), prompt],
       exemptionCode: excludedBy,
-      exemptionStatus: disputedPeriod ? "期限待核" : beforeListing ? "尚未生效" : listedExclusion && entryDate > VALID_TO ? "排除已截止" : "条件豁免",
+      exemptionStatus: beforeListing ? "尚未生效" : "条件豁免",
       exemptionSourceUrl: prompt.sourceUrl,
       exemptionSources: listedExclusion ? sourcesFor(listedExclusion) : undefined,
       ustrProductCondition,
-      summaryZh: beforeListing ? `该统计号自 ${validFrom} 起适用，未自动排除。` : disputedPeriod ? "9903.88.69 期限待核，保留基础加征项，不自动排除。" : ustrProductCondition
+      summaryZh: beforeListing ? `该统计号自 ${validFrom} 起适用，未自动排除。` : ustrProductCondition
         ? `${listedExclusion.noteReference}：电动空气净化设备、单台商品重量低于 36 公斤，可按 ${EXCLUSION_CODE} 排除 ${listedExclusion.baseCode} 的 25%；有效至 ${VALID_TO}（美国东部日期）。${ustrProductCondition.available ? "商品条件未确认时仍计入该 25%。" : ustrProductCondition.message}`
         : rule.summaryZh,
       note: `${rule.note || "301 加征项"}；${excludedBy} 为可能适用的 USTR 产品排除项，需按商品描述、重量、原产国和美国消费入境/提取消费日期复核。`

@@ -1,3 +1,5 @@
+import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-8";
+import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-8";
 import { noticeMatches } from "./notice-hts.js?v=20261230-4";
 import { scopeEvidence } from "./adcvd-evidence.js?v=20261230-4";
 // ITA lists the old number under HTS Numbers and both successors in Scope of the Order.
@@ -67,7 +69,7 @@ export function addItaCases(input, local, snapshot) {
     matches.set(id, {
       ...(keepLocal ? previous : {htsCode:code, htsDigits:key, matchedHts:code, matchedHtsDigits:key,
         matchType:type, matchLength:key.length}),
-      productZh:previous?.productZh || "", productEn:record.product || previous?.productEn,
+      productZh:previous?.productZh || depositProductName(record), productEn:record.product || previous?.productEn,
       caseNumbers:[id], orderTypes:[order(id)], evidence:type,
       itaCheckedAt:record.checkedAt, retained:Boolean(record.retained),
       reason:canvas ? previous.reason : reason + " 未自动计税。"
@@ -76,6 +78,18 @@ export function addItaCases(input, local, snapshot) {
   for (const entry of noticeMatches(digits,snapshot,new Set())) {
     const id = entry.caseNumbers[0];
     matches.set(id,entry);
+  }
+  if (digits==="8708295150" && !snapshot?.discoveryError) {
+    for (const record of [...(snapshot?.cases || []),...(snapshot?.withoutHts || [])]) {
+      const lead = reviewedTruckCover(record);
+      if (lead && !matches.has(record.case)) matches.set(record.case,lead);
+    }
+  }
+  for (const record of [...(snapshot?.cases || []),...(snapshot?.withoutHts || [])]) {
+    const match = matches.get(record.case);
+    if (!match || match.evidence === "exclusion") continue;
+    const review = depositReview(record,snapshot,latestReference(record));
+    if (review) match.deposit = review;
   }
   return [...matches.values(),...other];
 }

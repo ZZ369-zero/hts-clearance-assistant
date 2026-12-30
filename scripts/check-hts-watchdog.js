@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { checkOnce } from "./hts-watchdog.js";
+import { checkOnce, publishedFile } from "./hts-watchdog.js";
 
 const now = Date.parse("2026-12-30T00:00:00Z");
 const ago = minutes => new Date(now - minutes * 60000).toISOString();
@@ -72,3 +72,16 @@ for (const id of Object.keys(intervals)) {
 assert.equal(inspectRuns([{...done,createdAt:ago(65),status:"in_progress"}],now)[0].id,"workflow-stalled");
 assert.equal(inspectRuns([{...done,createdAt:ago(65),conclusion:"failure"}],now)[0].id,"workflow-failed");
 console.log("Passed independent Chapter 99, 14-source health, workflow stall and dispatch guard tests.");
+
+let attempts=0;
+const largeIndex=await publishedFile("hts-search-index",async()=>{
+  if (++attempts===1) throw new DOMException("timeout","TimeoutError");
+  return Response.json({count:30000});
+});
+assert.equal(attempts,2);
+assert.equal(largeIndex.count,30000);
+for(const [status,limit] of [[404,1],[502,2],[200,1]]) {
+  attempts=0;
+  await assert.rejects(publishedFile("hts-search-index",async()=>{attempts++;return new Response("bad",{status});}));
+  assert.equal(attempts,limit);
+}

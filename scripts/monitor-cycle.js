@@ -75,7 +75,7 @@ export async function cycle({io, now, previous={}, verify}) {
   const version = pages && pages.generatedAt + "/" + (success?.databaseId ?? "unknown");
   const state = {alerts, mismatchSince, lastDeep:previous.lastDeep, lastChapter:previous.lastChapter,
     version:previous.version, verifiedAt:previous.verifiedAt, verifiedRun:previous.verifiedRun,
-    content:{...previous.content}};
+    reminder:previous.reminder, content:{...previous.content}};
   const deep = Boolean(pages && (state.version !== version || (same && previous.mismatchSince != null) || !state.lastDeep ||
     now-state.lastDeep >= period || Object.keys(state.content).some(id=>id!=="rates")));
   const chapter = Boolean(pages && (deep || !state.lastChapter || now-state.lastChapter >= period));
@@ -85,6 +85,7 @@ export async function cycle({io, now, previous={}, verify}) {
     if (result) {
       const {problems} = result;
       rateDiff = result.rateDiff;
+      if (!problems.deepProbe && !problems.deadlineProbe) state.reminder = result.reminder;
       if (!problems.chapterProbe) {
         delete state.content.chapterProbe;
         delete state.content.chapterContent;

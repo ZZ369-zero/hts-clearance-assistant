@@ -30,7 +30,7 @@ def discover(start, end, load=fetch):
               "conditions[publication_date][gte]": start.isoformat(),
               "conditions[publication_date][lte]": end.isoformat(),
               "fields[]": ["docket_ids", "html_url", "title", "publication_date"]}
-    notices, seen = {}, set()
+    notices, seen, multiple = {}, set(), set()
     count = None
     for page in range(1, 11):
         query = urlencode({**params, "page": page}, doseq=True)
@@ -49,13 +49,18 @@ def discover(start, end, load=fetch):
             seen.add(url)
             for docket in doc["docket_ids"]:
                 for code in CASE.findall(docket):
-                    notices[code] = max(notices.get(code, ""), url)
+                    previous = notices.get(code, "")
+                    if previous and url != previous and previous.startswith(prefix):
+                        multiple.add(code)
+                    elif url > previous and not previous.startswith(prefix):
+                        multiple.discard(code)
+                    notices[code] = max(previous, url)
         if page == result["total_pages"]:
             break
     if len(seen) != count or not notices:
         raise ValueError("incomplete Federal Register pagination")
     return notices, {"from": start.isoformat(), "through": end.isoformat(),
-                     "documents": count, "dockets": len(notices)}
+                     "documents": count, "dockets": len(notices), "multipleLatest": sorted(multiple)}
 
 
 def scope_references(html):

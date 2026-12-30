@@ -21,7 +21,7 @@ assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
 appSource += `\n;globalThis.page = { state, els, api, changeOrigin, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
-  calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
+  search, loadCasePanel, renderCasePanel, refreshEstimateDay, loadStaticData, calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
 function element() {
   const classes = new Set();
@@ -49,7 +49,7 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
     static now() { return Date.parse(date); }
   }
   const context = vm.createContext({
-    __imports: importModules, Date: Clock, URL, URLSearchParams, console,
+    __imports: importModules, Date: Clock, URL, URLSearchParams, console, setTimeout,
     window: { location },
     document: {
       baseURI: location.href, body: element(),
@@ -63,7 +63,15 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
       const file = new URL(url).pathname.split("/data/")[1];
       assert.ok(file && !file.includes(".."), `unexpected fetch: ${url}`);
       fetches.push({ file, cache: options.cache });
+      if (fixture.networkError) {
+        fixture.networkError=false;
+        throw new TypeError("connection lost");
+      }
+      if (fixture.httpError) return {ok:false,status:fixture.httpError};
       const snapshot = JSON.parse(readFileSync(new URL(`../public/data/${file}`, import.meta.url), "utf8"));
+      if (fixture.hideCode && file.startsWith("chapters/")) {
+        snapshot.value = snapshot.value.filter(r=>r.htsno?.replaceAll(".","")!==fixture.hideCode);
+      }
       if (file === "chapter99.json" && fixture.missingHeading) {
         snapshot.value = snapshot.value.filter((row) => row.htsno !== "9903.88.69");
       }
@@ -77,7 +85,7 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
   await page.loadForcedLaborExemptions();
   await page.loadUstrExclusionRows();
   page.els.customsValue.value = "10000";
-  return { page, fixture, fetches };
+  return { page, fixture, fetches, setDate(value) { date = value; } };
 }
 
 async function selectHts(page, hts) {
@@ -243,6 +251,7 @@ if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
     audit232.review?.some(r=>r.code==="8479909596" && r.successors?.some(s=>s.code==="8479909510" && !s.complete))) {
   await selectHts(itaPage, "8479909510");
   const text = itaPage.els.adMatches.innerHTML;
+  assert.match(itaPage.els.surchargeBreakdown.textContent,/232 换号待核/);
   assert.match(text,/钢衍生品 8479\.90\.95/);
   assert.match(text,/hts\.usitc\.gov\/reststop\/file\?release=\d{4}HTSRev\d+&amp;filename=Chapter%2099#page=\d+/);
   assert.match(cards,/钢衍生品 8479\.90\.95/);
@@ -332,6 +341,8 @@ for (const code of ["3921190090", "3921190010"]) {
   assert.match(html, /艺术画布/);
   assert.match(html, /范围待核/);
   assert.match(html, /未自动计入反倾销税/);
+  assert.match(html, /2022-22152\.htm/);
+  assert.match(html, /查 CBP 指令/);
   assert.match(html, /https:\/\/beta\.trade\.gov\/adcvd\?adcvdcase=A-570-899/);
   assert.equal(canvasPage.els.adCvdRate.value, "0");
   const lookup = await canvasPage.api("/api/adcvd?hts=3921.19." + code.slice(6));
@@ -486,3 +497,134 @@ assertPurifier(missingPurifier.page, await selectHts(missingPurifier.page, "8421
   assert.equal(page.els.surchargeRate.textContent,"12.5%");
 }
 console.log("USTR 301 UI checks passed: product confirmation, undo, exact scope, independent 12.5%/232 duties, extension, calculator, and refresh.");
+
+// The tab can stay open past the last eligible U.S. calendar day.
+for (const code of ["3923210095","8424909080","8421390115","3926909915"]) {
+  const {page,setDate} = await openPage({date:"2027-01-10T04:59:59Z"});
+  const row = await selectHts(page,code);
+  if (code==="8421390115") await confirmPurifier(page,true);
+  page.state.visibleRows = [row];
+  const before = Number(page.els.additionalRate.value);
+  const base = page.els.generalRate.value;
+  assert.match(page.els.surchargeBreakdown.textContent,/已由 9903\.88\.69 排除/);
+  assert.match(page.els.surchargeBreakdown.textContent,/今天截止/);
+  setDate("2027-01-10T05:00:00Z");
+  await page.refreshEstimateDay();
+  assert.equal(Number(page.els.additionalRate.value),before+(code==="3926909915" ? 7.5 : 25),code);
+  assert.equal(page.els.generalRate.value,base);
+  assert.match(page.els.surchargeBreakdown.textContent,/未自动续期/);
+  assert.doesNotMatch(page.els.surchargeBreakdown.textContent,/301 (25|7\.5)%（有豁免）/);
+  assert.doesNotMatch(page.els.resultsBody.innerHTML,/已排除|条件豁免待确认/);
+  assert.equal(page.state.currentResult.day,"2027-01-10");
+  const request = page.state.additionalDutyRequestId;
+  await page.refreshEstimateDay();
+  assert.equal(page.state.additionalDutyRequestId,request);
+}
+const override = await openPage({date:"2027-01-10T04:59:59Z"});
+await selectHts(override.page,"3923210095");
+override.page.els.additionalRate.value="18";
+override.setDate("2027-01-10T05:00:01Z");
+await override.page.refreshEstimateDay();
+assert.equal(override.page.els.additionalRate.value,"18");
+assert.match(override.page.els.calcMessage.textContent,/手动附加税率/);
+assert.equal(override.page.els.surchargeRate.textContent,"37.5%");
+
+const renumber = await openPage();
+for (const [previous,first,second] of [
+  ["8413.91.9010","8413919015","8413919041"],["8413919055","8413919020","8413919044"],
+  ["8413919060","8413919029","8413919044"],["8413919096","8413919059","8413919099"],
+  ["8479899599","8479899510","8479899597"],["8479909596","8479909510","8479909591"],
+  ["8708295160","8708295150","8708295190"],["8707100040","8707100030","8707100090"]
+]) {
+  const {page} = renumber;
+  await page.search(previous);
+  const html = page.els.searchGuide.innerHTML;
+  assert.equal(page.state.selected,null);
+  assert.equal(page.state.currentResult,null);
+  assert.ok(html.includes('data-successor="'+first+'"') && html.includes('data-successor="'+second+'"'),previous+" "+page.els.emptyState.textContent);
+  assert.match(html,/USITC 换号表第/);
+}
+renumber.fixture.hideCode="8413919041";
+await renumber.page.search("8413919010",true);
+assert.doesNotMatch(renumber.page.els.searchGuide.innerHTML,/data-successor="8413919041"/);
+assert.match(renumber.page.els.searchGuide.innerHTML,/部分后续号/);
+console.log("Verified Eastern rollover, manual rate preservation and 8 historical HTS splits.");
+
+const reconnect = await openPage();
+reconnect.fixture.networkError = true;
+let requestsBefore = reconnect.fetches.length;
+const file = "manifest.json";
+const [firstRead,sharedRead] = await Promise.all([reconnect.page.loadStaticData(file,true),reconnect.page.loadStaticData(file)]);
+assert.equal(firstRead,sharedRead);
+assert.equal(reconnect.fetches.length-requestsBefore,2);
+reconnect.fixture.httpError=404;
+requestsBefore=reconnect.fetches.length;
+await assert.rejects(reconnect.page.loadStaticData(file,true),/404/);
+assert.equal(reconnect.fetches.length-requestsBefore,1);
+reconnect.fixture.httpError=0;
+assert.equal((await reconnect.page.loadStaticData(file)).generatedAt,firstRead.generatedAt);
+
+const casesPage=(await openPage()).page;
+casesPage.els.companySearch.value="";
+casesPage.els.caseSearch.value="A-570-899";
+await casesPage.loadCasePanel();
+assert.match(casesPage.els.caseResults.innerHTML,/A-570-899/);
+assert.match(casesPage.els.caseResults.innerHTML,/3921190090/);
+casesPage.els.caseSearch.value="8708.29.5150";
+casesPage.renderCasePanel();
+const links=casesPage.state.caseRows.filter(r=>r.hints.includes("8708295150"));
+await selectHts(casesPage,"8708295150");
+for(const row of links) {
+  assert.ok(casesPage.els.adMatches.innerHTML.includes(row.id));
+  assert.ok(casesPage.els.caseResults.innerHTML.includes(row.id));
+  assert.ok(casesPage.els.adMatches.innerHTML.includes(row.scopeUrl));
+  assert.match(casesPage.els.adMatches.innerHTML,/USITC 换号表/);
+}
+assert.equal(casesPage.els.adCvdRate.value,"0");
+await selectHts(casesPage,"8708295190");
+assert.doesNotMatch(casesPage.els.adMatches.innerHTML,/旧号 8708\.29\.5160 → 8708\.29\.5190/);
+console.log("Case search and AD/CVD notices verified without transferring rates.");
+
+const depositsPage=(await openPage()).page;
+depositsPage.els.caseSearch.value="A-570-223";
+depositsPage.els.companySearch.value="Ningbo Scarman Auto Parts";
+await depositsPage.loadCasePanel();
+const reviewTruck=depositsPage.state.caseRows.find(r=>r.id==="A-570-223")?.deposit;
+if (reviewTruck && !reviewTruck.paused) {
+  const html=depositsPage.els.caseResults.innerHTML;
+  assert.match(html,/生产商　Ningbo Scarman Auto Parts/);
+  assert.match(html,/出口商　Ningbo Scarman International Trading/);
+  assert.match(html,/公告保证金率 49\.38%/);
+  assert.match(html,/倾销幅度 49\.56%/);
+  assert.match(html,/2026-22353\.htm/);
+  assert.doesNotMatch(html,/107\.41%|Golden Sun|Cixi City/);
+}
+depositsPage.els.companySearch.value="A missing enterprise XYZ";
+depositsPage.renderCasePanel();
+assert.match(depositsPage.els.caseResults.innerHTML,/没有匹配/);
+assert.doesNotMatch(depositsPage.els.caseResults.innerHTML,/\d%/);
+await selectHts(depositsPage,"8708295150");
+const amounts=depositsPage.els;
+assert.equal(amounts.adCvdRate.value,"0");
+assert.equal(amounts.cvdRate.value,"0");
+if (reviewTruck && !reviewTruck.paused && /A-570-223/.test(amounts.adMatches.innerHTML))
+  assert.match(amounts.adMatches.innerHTML,/公告保证金率 49\.38%/);
+const dollars=()=>Number(amounts.totalDuty.textContent.replace(/[$,]/g,""));
+const noDeposit=dollars();
+assert.ok(Number.isFinite(noDeposit));
+amounts.adCvdRate.value="5.125";
+amounts.cvdRate.value="2.5";
+depositsPage.calculate();
+assert.equal(dollars(),noDeposit+762.5);
+assert.match(amounts.taxBreakdown.innerHTML,/反倾销保证金[\s\S]*?\$512\.50/);
+assert.match(amounts.taxBreakdown.innerHTML,/反补贴保证金[\s\S]*?\$250\.00/);
+amounts.adCvdRate.value="0";
+depositsPage.calculate();
+assert.equal(dollars(),noDeposit+250);
+assert.doesNotMatch(amounts.taxBreakdown.innerHTML,/反倾销保证金/);
+amounts.cvdRate.value="-1";
+depositsPage.calculate();
+assert.equal(amounts.totalDuty.textContent,"—");
+depositsPage.showSearchPrompt();
+assert.equal(amounts.cvdRate.value,"0");
+console.log("Company filter, AD / CVD cash deposit breakdown, negative input and clearing verified.");

@@ -35,6 +35,7 @@ export function report(config,state,events,reviews,now) {
     '<small>本地只读 · 北京时间 · 每天静默复查一次</small><h1>HTS 独立监测　'+title+'</h1><p>'+
     time(start)+' 至 '+time(start+duration)+'　最近检查 '+time(last?.now)+'</p><section>'+
     blocks.map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join("")+'</section>'+
+    (state.reminder ? '<p class="review">'+esc(state.reminder)+'</p>' : '')+
     alerts.map(([id,text])=>'<aside>'+esc(id)+'　'+esc(text)+'</aside>').join("")+
     '<p>正式站 '+esc(last?.release || "未知")+'　USITC '+esc(last?.official || "未知")+'　最近通过发布复验 '+time(state.verifiedAt)+
     (state.verifiedRun ? '　<a href="https://github.com/ZZ369-zero/hts-clearance-assistant/actions/runs/'+encodeURIComponent(state.verifiedRun)+'">查看工作流</a>' : "")+'</p>'+

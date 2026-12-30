@@ -1,4 +1,6 @@
 import { flagAudit, flagGroups } from "../public/flag-evidence.js";
+import { latestReference } from "../public/case-review.js";
+import { depositAudit } from "../public/deposit-review.js";
 import { scopeAudit } from "../public/adcvd-evidence.js";
 import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { china301Note20gSeatingOverrides } from "./note20g.js";
@@ -133,6 +135,10 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   const scopeRows = scopeAudit(ita.cases, prefixes);
   const official = checks.adcvdOfficial;
   official.scopeRows = scopeRows;
+  const deposits = depositAudit(ita,latestReference);
+  official.deposits = deposits;
+  official.summary += " · 保证金公告可查 " + deposits.available + " 案，列名企业或产销组合 " + deposits.named + " 条";
+  if (deposits.paused.length) official.warning += " · " + deposits.paused.length + " 案保证金表暂停引用";
   official.summary += " · 已核书面范围关联 " + scopeRows.filter(x=>x.type==="scope").length +
     " 条 · 排除条款提示 " + scopeRows.filter(x=>x.type==="exclusion").length + " 条";
   if (ita.discoveryError) official.warning += " · 联邦公报发现新案失败，沿用已有案号";

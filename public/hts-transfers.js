@@ -18,6 +18,27 @@ export const transfers = [
   ["3004909284","3004909271",feb]
 ].map(([previous, codes, url]) => ({previous, current: codes.split(" "), url}));
 
+// Historical statistical splits only. Always require a current selectable
+// successor before offering navigation. Never select a product for the user.
+const splits = {
+  "8413919010":[52, "8413.30.90 项下的泵零件","同项泵的铜或铜合金零件（第 84 章统计注 4）"],
+  "8413919055":[52, "液压动力泵的液力端体（Fluid end blocks）","液压动力泵的铜或铜合金零件（统计注 4）"],
+  "8413919060":[52, "液压动力泵的其他零件","液压动力泵的铜或铜合金零件（统计注 4）"],
+  "8413919096":[52, "其他铜或铜合金泵零件（统计注 4）","其他泵零件"],
+  "8479899599":[61, "第 84 章统计注 7 所述的生物样本制备设备","该子目下的其他机器"],
+  "8479909596":[61, "第 84 章统计注 7 所述设备的零件","该子目下的其他零件"],
+  "8707100040":[69, "符合第 87 章统计注 2 的偏置转向及底板宽度条件的车身","其他车身"],
+  "8708295160":[69, "货车货箱盖（Tonneau covers）","该子目下的其他车身零件"]
+};
+export function splitGuide(value) {
+  const previous = String(value || "").replace(/[.\s]/g,"");
+  if (!/^\d{10}$/.test(previous) || !Object.hasOwn(splits,previous)) return null;
+  const transfer = transfers.find(t=>t.previous===previous);
+  const [page,...labels] = splits[previous];
+  return {previous, url:transfer.url+"#page="+page, page,
+    options:transfer.current.map((code,i)=>({code, label:labels[i]}))};
+}
+
 // Read-only evidence for transferred numbers. Do not mix metal coverage and
 // vehicle-use coverage, or infer a rate from a heading or a predecessor.
 export const chapter99Pdf = "https://hts.usitc.gov/reststop/file?release=currentRelease&filename=Chapter%2099";
@@ -31,12 +52,16 @@ export function notePdf(release) {
   return chapter99Pdf.replace("currentRelease", release);
 }
 
-export function transferEvidence(check, release, now = Date.now()) {
+export function transferEvidence(check, release, now = Date.now(), audit = null) {
   const age = now - Date.parse(check?.checkedAt);
   if (!notePdf(release) || check?.release !== release || check.url !== chapter99Pdf ||
       check.failedAt || !Number.isFinite(age) || !Number.isInteger(check.count) || check.count <= 0 ||
       age < -60000 || age >= 14*3600000 || !Object.keys(check.byCode || {}).length) return null;
   const evidence = { byCode:check.byCode, release };
+  for (const code of audit?.unmatched || []) {
+    // Omitting an entire old number must not silently clear its review.
+    if (splitGuide(code) && !Object.hasOwn(check.byCode,code)) return null;
+  }
   for (const {previous,current} of transfers) {
     if (!Object.hasOwn(check.byCode,previous)) continue;
     if (current.some(code=>!compareNoteCoverage(evidence,previous,code))) return null;
@@ -46,6 +71,7 @@ export function transferEvidence(check, release, now = Date.now()) {
 
 export function compareNoteCoverage(evidence, old, current) {
   const byCode = evidence?.byCode;
+  if (!transfers.some(t=>t.previous===old && t.current.includes(current))) return null;
   if (!byCode || !Array.isArray(byCode[old]) || !Array.isArray(byCode[current])) return null;
   const valid = (item, digits) => item && Object.hasOwn(noteLabels,item.note)
     && Number.isInteger(item.page) && item.page > 0 && item.page < 5000

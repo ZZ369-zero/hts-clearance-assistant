@@ -151,3 +151,100 @@ assert.equal(exclusionBulletins({count:3,results:[base,candidate,mexico]}).lengt
 for (const data of [{count:1,results:[candidate]},{count:2,results:[base]},{count:2,results:[base,base]},{}])
   assert.throws(()=>exclusionBulletins(data));
 console.log("Passed review checks for notice scope, duplicate cases, transfers, historical prefixes and USTR bulletin completeness.");
+
+assert.equal(transferEvidence(check,release,now,{unmatched:["8413919055"]}),null);
+assert.equal(compare("8413919010","8708295150"),null);
+assert.equal(exclusionBulletins({count:2,results:[base,{...candidate,title:"9903.88.70 update"}]}).length,1);
+assert.throws(()=>exclusionBulletins({count:2,results:[base,candidate,candidate]}));
+
+import { buildCaseIndex, filterCaseIndex, latestReference, reviewedTruckCover } from "../public/case-review.js";
+const truckAd={...docket,case:"A-570-223",product:"Truck Bed Covers",
+  notice:"https://www.federalregister.gov/documents/2026/11/02/2026-22353/example"};
+const truckCvd={case:"C-570-224",product:"Truck Bed Covers",codes:["8708295160"],prefixes:[],
+  notice:"https://www.federalregister.gov/documents/2026/12/14/2026-25276/example",
+  scope:{digest:"ba35a54b2c6e0374096f933c7a781c8b845147ebadc2ee9dd6c5ff6a1cf2b96f"}};
+const pair={cases:[truckCvd],withoutHts:[truckAd]};
+const covers=addItaCases("8708295150",[],pair);
+assert.deepEqual(covers.map(r=>r.caseNumbers[0]).sort(),["A-570-223","C-570-224"]);
+assert.ok(covers.every(r=>r.matchType==="scope-transfer" && r.rate===undefined && !r.autoApply));
+for (const n of ["8708295190","87082951","87082951500"]) assert.deepEqual(addItaCases(n,[],pair),[]);
+assert.deepEqual(addItaCases("8708295150",[],{...pair,discoveryError:true}),[]);
+for (const record of [truckAd,truckCvd]) {
+  for (const patch of [{retained:true},{product:"Car"},{notice:record.notice.replace("2026-2","2026-8")},
+    {notice:record.notice.replace(".gov/",".gov.example/")},{notice:record.notice.replace("2026/","2028/")}])
+    assert.equal(reviewedTruckCover({...record,...patch}),null);
+}
+assert.equal(reviewedTruckCover({...truckCvd,scope:{digest:"new"}}),null);
+assert.equal(latestReference({...truckAd,notice:42}),null);
+const index=buildCaseIndex(read("adcvd"),ita,read("hts-search-index").value);
+assert.ok(index.length>=ita.cases.length+ita.withoutHts.length);
+assert.deepEqual([...new Set(index.flatMap(row=>row.retiredLocal))].sort(),[...checks.adcvdLocal.unmatched].sort());
+assert.ok(filterCaseIndex(index,"3921.19.0090").some(r=>r.id==="A-570-899"));
+assert.equal(filterCaseIndex(index,"a-570-899").length,1);
+assert.equal(filterCaseIndex(index,"不存在该案件").length,0);
+assert.throws(()=>buildCaseIndex({entries:[]},{cases:[truckAd],withoutHts:[truckAd]},[]));
+console.log("AD/CVD searchable case index, primary notice validation and historical scope split passed.");
+
+import { depositTables } from "../public/deposit-tables.js";
+import { depositReview, companyRows, tableFor, depositAudit } from "../public/deposit-review.js";
+const sourceSnapshot = {discoveryError:false, discovery:{through:"2026-12-30"}};
+const reviewed = (record,snapshot=sourceSnapshot)=>depositReview(record,snapshot,latestReference(record));
+let namedRows=0, groupRows=0;
+for (const [id,table] of Object.entries(depositTables)) {
+  const latest=table.amendment || table.source;
+  const record={case:id,product:table.product,scope:{digest:table.scope},noHts:!table.scope,
+    checkedAt:"2026-12-30T00:00:00Z",
+    notice:"https://www.federalregister.gov/documents/"+latest.date.replaceAll("-","/")+"/"+latest.number+"/sample"};
+  const review=reviewed(record);
+  assert.ok(tableFor(review),id);
+  const named=companyRows(review);
+  namedRows+=named.length;
+  const groups=table.rows.filter(r=>r.group);
+  groupRows+=groups.length;
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].group,id.startsWith("A")?"China-wide Entity":"All Others");
+  assert.equal(companyRows(review,"No Such Manufacturer").length,0);
+  assert.equal(companyRows(review,"All Others").length,0);
+  assert.equal(companyRows(review,"...").length,0);
+  assert.ok(named.every(row=>id.startsWith("A") ? row.producer && row.exporter && row.margin : row.company && !row.margin));
+  assert.ok(table.rows.every(row=>/^\d+\.\d{2}$/.test(row.percent)));
+  for (const patch of [{retained:true},{scope:{digest:"revised"}},{product:"Different product"},
+      {checkedAt:null},{notice:""},{notice:record.notice.replace(latest.number,"2026-99999")}]) {
+    assert.equal(tableFor(reviewed({...record,...patch})),null,id);
+  }
+  for (const patch of [{discoveryError:true},{failed:{[id]:"error"}},{discovery:{through:"2025-12-31"}},
+      {discovery:{through:"2026-12-30",multipleLatest:[id]}}]) {
+    assert.equal(tableFor(reviewed(record,{...sourceSnapshot,...patch})),null,id);
+  }
+}
+assert.deepEqual([Object.keys(depositTables).length,namedRows,groupRows],[18,181,18]);
+const validatedTruck={...truckAd,checkedAt:"2026-12-29T10:00:00Z",noHts:true,codes:[],prefixes:[]};
+const proof=reviewed(validatedTruck);
+assert.equal(companyRows(proof,"ningbo scarman").length,2);
+const corrected=companyRows(proof,"Ningbo Scarman Auto Parts Co Ltd","Ningbo Scarman International Trading");
+assert.equal(corrected.length,1);
+assert.deepEqual([corrected[0].percent,corrected[0].margin,corrected[0].corrected],["49.38","49.56",true]);
+assert.ok(!companyRows(proof,"Ningbo Scarman").some(row=>row.producer===row.exporter));
+assert.equal(companyRows(proof,"Scarman","Golden Sun").length,0);
+assert.equal(depositTables["C-570-224"].rows.find(r=>r.company?.includes("Golden Sun")).percent,"11.60");
+assert.match(depositTables["A-570-198"].rows[0].producer,/^Huanghua/);
+assert.match(depositTables["A-570-198"].rows[0].exporter,/^Hebei/);
+assert.equal(depositTables["A-570-211"].rows.length,17);
+assert.equal(depositTables["C-570-212"].rows.length,12);
+assert.equal(depositTables["C-570-210"].rows[0].footnote,"10");
+const sample={...sourceSnapshot,cases:[],withoutHts:[validatedTruck]};
+const account = depositAudit(sample,latestReference);
+assert.deepEqual([account.available,account.named,account.paused.length],[1,17,17]);
+assert.equal(depositAudit({...sample,discoveryError:true},latestReference).available,0);
+assert.equal(checks.adcvdOfficial.deposits.available+checks.adcvdOfficial.deposits.paused.length,18);
+assert.equal(checks.adcvdOfficial.deposits.available,index.filter(r=>tableFor(r.deposit)).length);
+assert.equal(tableFor(reviewed(validatedTruck,{...sourceSnapshot,discovery:{through:"2027-02-30"}})),null);
+const productProof=addItaCases("8708295150",[],sample)[0];
+assert.deepEqual(productProof.deposit,proof);
+assert.equal(productProof.rate,undefined);
+assert.ok(!JSON.stringify(productProof).includes("49.38"));
+const searchable=buildCaseIndex({entries:[]},sample,[{htsno:"8708.29.5150"}]);
+assert.equal(filterCaseIndex(searchable,"8708295150","Ningbo Scarman").length,1);
+assert.equal(filterCaseIndex(searchable,"C-570-224","Ningbo Scarman").length,0);
+assert.equal(filterCaseIndex(searchable,"","Unknown company").length,0);
+console.log("Reviewed deposit evidence: 18 dockets, 181 named records, 18 groups, corrected roles and invalidation passed.");

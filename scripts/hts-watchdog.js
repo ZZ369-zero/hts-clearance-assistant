@@ -20,17 +20,35 @@ async function gh(...args) {
   return stdout.trim();
 }
 
-async function json(url) {
-  const response = await fetch(url, {signal:AbortSignal.timeout(25000), cache:"no-store"});
-  if (!response.ok) throw Error(new URL(url).hostname + " HTTP " + response.status);
+async function json(url, timeout = 25000, request = fetch) {
+  const response = await request(url, {signal:AbortSignal.timeout(timeout), cache:"no-store"});
+  if (!response.ok) {
+    const error = Error(new URL(url).hostname + " HTTP " + response.status);
+    error.status = response.status;
+    throw error;
+  }
   return response.json();
+}
+
+// The full index is ~29 MB uncompressed. Allow a slower download within the
+// existing trial budget. Retry a transient transport error only, never bad JSON.
+export async function publishedFile(name, request = fetch) {
+  const url = new URL(name + ".json?check=" + Date.now(), pagesURL);
+  if (name !== "hts-search-index") return json(url,25000,request);
+  try {
+    return await json(url,60000,request);
+  } catch (error) {
+    if (!(["TimeoutError","AbortError","TypeError"].includes(error.name) ||
+          [502,503,504].includes(error.status))) throw error;
+    return json(url,45000,request);
+  }
 }
 
 export const live = {
   pages: () => json(pagesURL + "?check=" + Date.now()),
   official: () => json(releaseURL),
   chapter: () => json(chapterURL),
-  file: name => json(new URL(name + ".json?check=" + Date.now(), pagesURL)),
+  file: name => publishedFile(name),
   main: async () => JSON.parse(await gh("api", "repos/" + repo + "/contents/public/data/manifest.json?ref=main",
     "-H", "Accept: application/vnd.github.raw+json")),
   runs: async () => JSON.parse(await gh("run","list","-R",repo,"--workflow",workflow,

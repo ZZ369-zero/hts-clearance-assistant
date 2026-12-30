@@ -28,6 +28,7 @@
     "check:ustr-exclusions": "node scripts/check-ustr-301-exclusions.js && node scripts/check-ustr-301-ui.js",
     "monitor:hts": "node scripts/hts-watchdog.js",
     "monitor:trial": "node scripts/monitor-trial.js",
+    "check:deposit-sources": "python scripts/review-deposit-tables.py",
     "check:sync": "python scripts/check-ita-discovery.py && node scripts/check-review-evidence.js && node scripts/check-sync-failure.js && node scripts/check-hts-watchdog.js && node scripts/check-monitor-trial.js",
     "check": "npm run check:sync && npm run check:translation-pipeline && npm run check:descriptions && npm run check:search-catalog && npm run check:search-ranking && npm run check:certifications && npm run check:hts-statistical-notes && npm run check:policy-sentinel && npm run check:ustr-exclusions"
   },

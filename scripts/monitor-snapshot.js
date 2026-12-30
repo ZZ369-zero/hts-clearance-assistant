@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chapterIssues, intervals } from "./monitor-health.js";
-import { chapter99Period } from "../public/ustr-301-exclusion-engine.js";
+import { chapter99Period, reviewUstrPeriod } from "../public/ustr-301-exclusion-engine.js";
 import { flagReviewIssue } from "../public/flag-evidence.js";
 import { transferEvidence } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
@@ -24,7 +24,7 @@ const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
   "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","epa-flags","fda-flags",
-  "translations","source-review","chapters/30","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85"];
+  "translations","source-review","chapters/30","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
 
 // Keep duplicate headings and all duty columns. Do not silently adopt a changed baseline.
 export function rates(read) {
@@ -75,6 +75,8 @@ export function verifySnapshot(m, read, now) {
   if (!ita.cases.length || ita.cases.length + (ita.withoutHts?.length || 0) !== ita.candidateCount ||
       [...ita.cases,...(ita.withoutHts || [])].some(c=>c.retained)) problems.push("ITA 案件抓取不完整或有旧记录");
   if (ita.discoveryError) problems.push("联邦公报双反新案发现失败");
+  const paused = checks.adcvdOfficial.deposits?.paused;
+  if (paused?.length) problems.push("企业保证金表暂停引用 " + paused.map(item=>item.id).join("、"));
   if (checks.adcvdOfficial.scopeRows?.some(row=>row.type==="review"))
     problems.push("ITA 双反书面范围变化待核");
   const review = read("source-review");
@@ -83,28 +85,29 @@ export function verifySnapshot(m, read, now) {
     if (!Number.isFinite(Date.parse(item?.checkedAt)) || item.failedAt && !(Date.parse(item.failedAt) < Date.parse(item.checkedAt)))
       problems.push(id + " 官方核对记录异常");
   }
-  const livePeriod = chapter99Period(read("chapter99").value.find(r=>r.htsno==="9903.88.69"));
-  if (!livePeriod?.agrees || !review.chapter99PeriodAgrees || livePeriod.from!==review.chapter99From ||
-      livePeriod.through!==review.chapter99Through || livePeriod.through!==review.verified301Through)
-    problems.push("9903.88.69 第 99 章原文与核实期限不一致");
+  problems.push(...checkDeadlines(review,read("chapter99"),now).problems);
   for (const [id,name] of [["epaFlags","epa-flags"],["fdaFlags","fda-flags"]]) {
     const issue = flagReviewIssue(id,review.checks?.[id],read(name).generatedAt,now);
     if (issue) problems.push(id+" "+issue);
     if (!isDeepStrictEqual(checks[id].flagLists,m.integrity?.[id]?.flagLists))
       problems.push(id+" 税号统计与源表不一致");
   }
-  if (!transferEvidence(review.checks?.section232, m.release?.name, now))
+  if (!transferEvidence(review.checks?.section232, m.release?.name, now, checks.section232))
     problems.push("Section 232 第 99 章换号核查失败、版本不符或已过期");
-  const ustr = review.checks?.ustr301;
-  const checked = Date.parse(ustr?.checkedAt);
-  if (ustr?.failedAt || !Number.isFinite(checked) || now - checked > 14*3600000)
-    problems.push("USTR 后续公告筛查失败或已过期");
-  if (ustr?.notices?.length) problems.push("USTR 有新排除候选公告待核");
-  for (const key of ["chapter99Through","verified301Through"]) {
-    const end = Date.parse(review[key] + "T23:59:59-05:00");
-    if (!Number.isFinite(end) || end - now < 7*86400000) problems.push(key + " 核验期限临近或已过，请复查 " + review[key]);
-  }
   return problems;
+}
+
+export function checkDeadlines(review, chapter99, now) {
+  const {issue,reminder,through} = reviewUstrPeriod(review,now);
+  const problems = issue ? [issue] : [];
+  for (const code of ["9903.88.69","9903.88.70"]) {
+    const rows = chapter99?.value?.filter(r=>r.htsno===code) || [];
+    if (rows.length!==1 || !chapter99Period(rows[0])?.agrees)
+      problems.push(code+" 第 99 章原文与核实期限不一致");
+  }
+  // The known expiry alone is not a data outage. A failed check, conflicting
+  // heading or new candidate notice remains an alert, including after expiry.
+  return {problems, reminder: reminder ? "301 排除 · "+through+"（美东） · "+reminder : ""};
 }
 
 // All executable code comes from the frozen local project. Pages supplies only JSON.
@@ -127,7 +130,16 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
     const issues = chapterIssues(manifest, read("chapter99"), read("chapters/99"), official);
     if (issues.length) problems.chapterContent = issues.join("、");
   } catch (e) { problems.chapterProbe = e.message; }
-  if (!deep) return {problems};
+  let reminder;
+  if (!deep) {
+    try {
+      const review = await io.file("source-review");
+      const status = checkDeadlines(review,read("chapter99"),now);
+      if (status.problems.length) problems.deadline = status.problems.join("、");
+      reminder = status.reminder;
+    } catch (e) { problems.deadlineProbe = e.message; }
+    return {problems,reminder};
+  }
   try {
     await fetchFiles(files.slice(2));
     const end = await io.pages();
@@ -137,6 +149,7 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
     if (rateDiff.length) problems.rates = rateDiff.length + " 项税率、附加税映射或税号变化，含 " +
       rateDiff.slice(0,4).map(d=>d.key).join("、");
     const issues = verifySnapshot(manifest,read,now);
+    reminder = checkDeadlines(read("source-review"),read("chapter99"),now).reminder;
     for (const name of files.filter(n=>n.startsWith("chapters/"))) {
       const chapter = read(name);
       if (!chapter.value?.length || chapter.value.length !== chapter.count || String(chapter.chapter) !== name.slice(-2))
@@ -154,5 +167,5 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
       }
     }
   } catch (e) { problems.deepProbe = e.message; }
-  return {problems,rateDiff};
+  return {problems,rateDiff,reminder};
 }

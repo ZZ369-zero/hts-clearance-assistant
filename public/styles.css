@@ -2590,3 +2590,58 @@ dd {
 
 #syncAutoStatus[data-freshness="warning"] {color:#864907;font-weight:650}
 #syncAutoStatus[data-freshness="error"] {color:#a12522;font-weight:700}
+
+.search-guide .transfer-intro { flex-basis:100%; margin:0; line-height:1.65; }
+.search-guide .transfer-option {
+  flex:1 1 210px; min-height:58px; padding:10px 12px; min-width:0;
+  border:1px solid #aec6dc; background:white; color:#173c60; border-radius:7px;
+  line-height:1.5; text-align:left; font-size:13px; cursor:pointer;
+}
+.transfer-option strong { display:block; color:var(--blue); font-size:15px; }
+.search-guide .transfer-option:hover, .search-guide .transfer-option:focus-visible {
+  border-color:var(--blue); background:#ebf5ff;
+}
+
+.sync-heading h2 {white-space:nowrap}
+@media(max-width:760px) {
+  .sync-heading {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px}
+  .sync-heading .eyebrow {display:none}
+  .sync-heading h2 {font-size:17px}
+  .sync-actions {display:contents}
+  .sync-actions #syncAutoStatus {grid-column:1/-1; grid-row:2; line-height:1.6; font-weight:500; font-size:13px}
+  .sync-actions #syncToggle {grid-column:2; grid-row:1}
+  .sync-actions #syncRefreshAll {grid-column:1/-1; grid-row:3}
+}
+
+.sync-center.collapsed .case-panel {display:none}
+.case-panel {margin-top:14px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--soft-blue); color:var(--navy)}
+.case-panel summary {font-size:15px;font-weight:750;cursor:pointer}
+.case-panel label {display:block; font-size:13px; margin:15px 0 4px}
+.case-panel input {width:100%;max-width:520px}
+.case-panel p {margin:6px 0; font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#caseResults {max-height:460px; overflow:auto}
+#caseResults article {background:white; border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:8px 0; overflow-wrap:anywhere}
+#caseResults h4 {font-size:14px;margin:0 0 5px;line-height:1.5}
+#caseResults a {text-decoration:underline; color:var(--blue); margin-right:12px}
+#caseResults .case-review {color:#804307}
+
+.case-filters {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:0 14px}
+.case-filters input {display:block; margin-top:5px}
+.deposit-review {grid-column:1/-1; min-width:0; margin-top:6px; padding:9px 11px; background:#f6f9fd; border:1px solid #cddce8; border-radius:7px; color:#173d62; font-size:13px; line-height:1.6; overflow-wrap:anywhere}
+.deposit-review summary {cursor:pointer; font-size:13px; font-weight:700}
+.deposit-review a {color:#155696; text-decoration:underline}
+.deposit-review p {margin:6px 0}
+.deposit-review .deposit-caution, .adcvd-hit .case-review {color:#844909}
+.deposit-review ul {list-style:none; margin:6px 0; padding:0}
+.deposit-companies {max-height:310px; overflow:auto; background:white; border:1px solid #d7e1ed; border-radius:5px}
+.deposit-review li {padding:9px; font-size:13px; line-height:1.65; color:#243e59}
+.deposit-review li + li {border-top:1px solid #dae3ee}
+.deposit-review li small {display:block; color:#6a4e25; font-size:12px}
+.deposit-values {display:flex; gap:3px 16px; align-items:baseline; flex-wrap:wrap; font-variant-numeric:tabular-nums}
+.deposit-values b {color:#163f70; font-size:14px}
+.deposit-values span {color:#54677b}
+.deposit-group summary {color:#804307}
+.deposit-review .deposit-filter {display:block; margin-top:9px; font-size:13px; font-weight:650}
+.deposit-filter input {display:block; width:100%; margin-top:4px; font-size:14px}
+.deposit-review [hidden] {display:none}
+.deposit-missing {color:#804307}

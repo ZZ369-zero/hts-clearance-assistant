@@ -19,14 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           # Compare to the data that was checked out before this export.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: "22"
+          node-version: "24"
+          package-manager-cache: false
       - name: Inspect live data without dispatching updates
         env:
           GH_TOKEN: ${{ github.token }}

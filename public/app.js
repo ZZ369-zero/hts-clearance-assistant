@@ -1,9 +1,11 @@
+import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-8";
+import { companyRows, tableFor, depositContext } from "./deposit-review.js?v=20261231-8";
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, flagNotices, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261230-5";
-import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261230-232-review-3";
+import { splitGuide, transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-review-6";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261230-adcvd-4";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-8";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -38,7 +40,7 @@ import {
   VEHICLE_REMEDY_CHOICE_GROUP
 } from "./vehicle-duty-choice-engine.js?v=20260801-vehicle-choice-1";
 import { getChapterTitle } from "./chapter-titles.js?v=20260729-bilingual-chapters";
-import { applyChapter99ExclusionRules, listedExclusionHeading } from "./ustr-301-exclusion-engine.js?v=20261230-listed-2";
+import { reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading } from "./ustr-301-exclusion-engine.js?v=20261231-review-6";
 import { rankHtsSearchCandidates } from "./search-ranking.js?v=20260729-relevance-ranking-1";
 import {
   describeSection232Condition,
@@ -97,6 +99,8 @@ const state = {
   mode: "search",
   rows: [],
   visibleRows: [],
+  searchRequest: 0,
+  estimateDay: easternDay(new Date()),
   selected: null,
   dataKind: "",
   additionalDutyRequestId: 0,
@@ -158,6 +162,11 @@ const els = {
   pieceField: document.querySelector("#pieceField"),
   pieceNote: document.querySelector("#pieceNote"),
   pieceCount: document.querySelector("#pieceCount"),
+  casePanel: document.querySelector("#casePanel"),
+  caseSearch: document.querySelector("#caseSearch"),
+  companySearch: document.querySelector("#companySearch"),
+  caseCount: document.querySelector("#caseCount"),
+  caseResults: document.querySelector("#caseResults"),
   reviewStatus: document.querySelector("#reviewStatus"),
   emptyRail: document.querySelector("#emptyRail"),
   railTabs: document.querySelector("#railTabs"),
@@ -238,6 +247,7 @@ const els = {
   cottonFeeRate: document.querySelector("#cottonFeeRate"),
   cottonWeightKg: document.querySelector("#cottonWeightKg"),
   adCvdRate: document.querySelector("#adCvdRate"),
+  cvdRate: document.querySelector("#cvdRate"),
   exciseAmount: document.querySelector("#exciseAmount"),
   pgaFeeAmount: document.querySelector("#pgaFeeAmount"),
   feeMatchPanel: document.querySelector("#feeMatchPanel"),
@@ -604,7 +614,32 @@ async function init() {
     loadSection122Exclusions(),
     loadDescriptionTranslations()
   ]);
-  setInterval(() => loadSyncStatus(true), 60 * 1000);
+  setInterval(() => {
+    refreshEstimateDay();
+    loadSyncStatus(true);
+  }, 60 * 1000);
+  window.addEventListener("pageshow", refreshEstimateDay);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshEstimateDay();
+  });
+  calculate();
+}
+
+async function refreshEstimateDay() {
+  const today = easternDay(new Date());
+  if (today === state.estimateDay) return;
+  state.estimateDay = today;
+  if (state.origin !== "CN") return;
+  if (state.visibleRows.length) renderRows(state.visibleRows);
+  const row = state.selected;
+  if (!row) return;
+  const auto = roundRate(state.additionalDutyBreakdown.reduce((n,item)=>n + item.rate,0));
+  const manual = !state.dutyPending && readNumber(els.additionalRate) !== auto ? els.additionalRate.value : null;
+  const request = state.additionalDutyRequestId + 1;
+  await loadAdditionalDuties(row);
+  if (request !== state.additionalDutyRequestId || state.selected !== row || manual === null) return;
+  els.additionalRate.value = manual;
+  els.calcMessage.textContent += " 美东日期已变更，已保留手动附加税率，请对照新小计核实。";
   calculate();
 }
 
@@ -759,7 +794,7 @@ function resetProductInputs() {
   state.dutyPending = false;
   state.dutyError = false;
   state.adAlert = "";
-  for (const input of [els.generalRate, els.additionalRate, els.specificDuty, els.adCvdRate,
+  for (const input of [els.generalRate, els.additionalRate, els.specificDuty, els.adCvdRate, els.cvdRate,
     els.cottonWeightKg, els.pgaFeeAmount, els.exciseAmount, els.watchQuantity, els.watchCaseValue,
     els.watchStrapValue, els.watchBatteryValue]) input.value = "0";
   els.specialFold.open = false;
@@ -789,6 +824,10 @@ function bindEvents() {
     search(els.queryInput.value.trim(), !shouldUseStaticApi());
   });
 
+  els.searchGuide.addEventListener("click", event => {
+    const code = event.target.closest("[data-successor]")?.dataset.successor;
+    if (code && splitGuide(state.lastQuery)?.options.some(option=>option.code===code)) search(code);
+  });
   els.quickQueries.addEventListener("click", (event) => {
     const deleteButton = event.target.closest("[data-history-delete]");
     if (deleteButton) {
@@ -819,6 +858,25 @@ function bindEvents() {
   els.chapterSelect.addEventListener("change", () => loadChapter(els.chapterSelect.value, true));
   els.chapterFilter.addEventListener("input", filterChapterRows);
   els.refreshData.addEventListener("click", refreshData);
+  els.casePanel.addEventListener("toggle", () => {
+    if (els.casePanel.open) loadCasePanel();
+  });
+  els.caseSearch.addEventListener("input", renderCasePanel);
+  els.companySearch.addEventListener("input", renderCasePanel);
+  els.adMatches.addEventListener("input", event=>{
+    const field=event.target.closest("[data-deposit-filter]");
+    if (!field) return;
+    const panel=field.closest(".deposit-review");
+    const review={id:field.dataset.depositFilter, number:field.dataset.notice};
+    const rows=companyRows(review);
+    const selected=new Set(companyRows(review,field.value));
+    const list=panel.querySelector(".deposit-companies");
+    [...list.children].forEach((item,i)=>{ item.hidden=!selected.has(rows[i]); });
+    list.hidden=!selected.size;
+    list.scrollTop=0;
+    panel.querySelector(".deposit-group").hidden=!!field.value.trim();
+    panel.querySelector(".deposit-missing").hidden=!!selected.size;
+  });
   els.syncToggle.addEventListener("click", () => setSyncExpanded(!state.syncExpanded, { persist: true }));
   els.syncRefreshAll.addEventListener("click", () => refreshSyncSource("all"));
   els.syncSourceList.addEventListener("click", (event) => {
@@ -852,6 +910,7 @@ function bindEvents() {
     els.cottonFeeRate,
     els.cottonWeightKg,
     els.adCvdRate,
+    els.cvdRate,
     els.exciseAmount,
     els.pgaFeeAmount,
     els.clearanceFee
@@ -945,6 +1004,7 @@ async function loadSyncStatus(refresh = false) {
   try {
     const data = await api(refresh ? "/api/sync/status?refresh=1" : "/api/sync/status");
     const review = await loadStaticData("source-review.json", refresh).catch(() => null);
+    state.review = review;
     state.fdaReview = review?.checks?.fdaFlags || null;
     for (const source of data.sources || []) {
       const check = review?.checks?.[source.id.startsWith("adcvd") ? "adcvd" : source.id === "chinaTariffs301" ? "ustr301" : source.id];
@@ -954,14 +1014,13 @@ async function loadSyncStatus(refresh = false) {
         if (source.id==="fdaFlags" && (source.state?.status!=="ok" || source.reviewIssue)) state.fdaReview = null;
       }
       if (source.id === "section232" && data.staticMode && source.audit) {
-        const noteTables = transferEvidence(check, data.release);
+        const noteTables = transferEvidence(check, data.release, Date.now(), source.audit);
         source.audit = { ...source.audit, noteTables };
         if (!noteTables) source.reviewIssue = "第 99 章换号待核";
       }
       if (source.id === "chinaTariffs301") {
-        const last = Date.parse(check?.checkedAt);
-        source.reviewIssue = !Number.isFinite(last) || Date.now()-last > 14*3600000 ? "延期核查超时" :
-          review.chapter99PeriodAgrees === false ? "期限待核" : check?.notices?.length ? "延期公告待核" : "";
+        const status = reviewUstrPeriod(review, Date.now());
+        source.reviewIssue = status.issue || (status.days < 0 ? status.reminder : "");
       }
     }
     renderSyncStatus(data);
@@ -1069,16 +1128,9 @@ function renderOfficialReview(review) {
     return `<div><strong>${label}</strong> · ${check?.failedAt ? "本次获取失败 · " : ""}${escapeHtml(formatTime(check?.checkedAt))}
       <p>${escapeHtml(message)} ${safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}</p>${notices}${renderFlagSamples(check)}</div>`;
   });
-  const until = review.verified301Through;
-  const days = (Date.parse(until) - Date.parse(easternDay())) / 86400000;
-  const agrees = Number.isFinite(days) && review.chapter99PeriodAgrees !== false && review.chapter99Through === until;
-  const deadline = !agrees ? "与当前 Chapter 99 原文期限不一致或无法识别，请复核" : days < 0 ? "已到期，请核对后续公告" : days <= 30 ? "距截止 " + days + " 天，请复核延期公告" : "";
-  if (deadline) {
-    const threshold = [1, 7, 15, 30].find(limit => days <= limit);
-    els.syncAutoStatus.textContent += " · 301 排除" + (days >= 0 && threshold && agrees
-      ? (days === 0 ? "今日截止" : "剩 " + days + " 天") : "期限待核");
-  }
-  if (review.checks.ustr301?.notices?.length) els.syncAutoStatus.textContent += " · 301 新公告待核";
+  const {through:until,reminder,issue} = reviewUstrPeriod(review,Date.now());
+  const deadline = [reminder, issue].filter(Boolean).join(" · ");
+  if (deadline) els.syncAutoStatus.textContent += " · 301 排除 " + deadline;
   if (review.checks.section122?.notices?.length) els.syncAutoStatus.textContent += " · 122 新公告待核";
   const changes = (review.changes || []).slice(0, 5).map(change =>
     `<p>${escapeHtml(change.key)} · ${escapeHtml(formatTime(change.at))} · 新增 ${Number(change.added)}，移除 ${Number(change.removed)}。请复核税率或映射变化。</p>
@@ -1086,6 +1138,66 @@ function renderOfficialReview(review) {
   els.reviewStatus.innerHTML = `<h3>官方来源核对与变更提醒</h3>
     <p>9903.88.69 已核实期限至 ${escapeHtml(until)}（美东） · ${escapeHtml(deadline || "尚在已核实期间")}</p>
     ${changes.join("")}<div class="review-grid">${rows.join("")}</div>`;
+}
+
+let caseRequest = 0;
+async function loadCasePanel() {
+  const seq = ++caseRequest;
+  state.caseRows = null;
+  els.caseResults.innerHTML = "";
+  els.caseCount.textContent = "正在比对 ITA 案件、基础库与 HTS 索引…";
+  try {
+    const [local,ita,index] = await Promise.all(["adcvd","ita-cases","hts-search-index"]
+      .map(name=>loadStaticData(name+".json")));
+    if (seq !== caseRequest) return;
+    const rows=buildCaseIndex(local,ita,index.value);
+    state.caseDate = String(ita.checkedAt || "").slice(0,10);
+    state.caseNote = ita.discoveryError ? "联邦公报抓取失败，当前沿用旧记录。" : "";
+    state.caseRows = rows;
+    const reviewed = rows.filter(r=>tableFor(r.deposit));
+    const named = reviewed.reduce((n,r)=>n+companyRows(r.deposit).length,0);
+    const paused = rows.filter(r=>r.deposit?.paused).length;
+    state.depositCount = reviewed.length + " 案有公告表，共 " + named + " 条企业或产销组合记录" +
+      (paused ? "，另有 " + paused + " 案暂停展示比例" : "");
+    renderCasePanel();
+  } catch {
+    if (seq===caseRequest) els.caseCount.textContent = "案件索引读取失败，请收起后重新打开。";
+  }
+}
+
+function cbpSearch() {
+  return '<a target="_blank" rel="noopener noreferrer" href="https://trade.cbp.dhs.gov/ace/adcvd/adcvd-public/">查 CBP 指令 ↗</a>';
+}
+
+function canvasReference() {
+  return '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-2022-10-12/html/2022-22152.htm">2022-10-12 艺术画布反倾销续令 ↗</a>' +
+    '按入境时有效的保证金率核查。该续令未列企业保证金率。';
+}
+
+function renderCasePanel() {
+  if (!state.caseRows) return;
+  const company = els.companySearch.value.trim();
+  const matches=filterCaseIndex(state.caseRows,els.caseSearch.value,company);
+  els.caseCount.textContent = state.caseNote + "快照 " + state.caseDate + " · " + matches.length + " / " +
+    state.caseRows.length + " 个候选案号（含旧号线索）。" + state.depositCount +
+    "。企业检索仅覆盖已整理的公告，查不到不能认定免税。";
+  const line=(label,codes,style="")=>codes.length ? '<p class="'+style+'">'+label+' · '+escapeHtml(codes.join("、"))+'</p>' : "";
+  const link=(url,text)=>'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(url)+'">'+escapeHtml(text)+' ↗</a>';
+  const show = (r)=>'<article><h4>'+escapeHtml(r.id+" · "+(r.id[0]==="A"?"反倾销":"反补贴")+" · "+r.subject)+'</h4>'+
+    (r.deposit ? renderDepositReview(r.deposit,company) : "")+
+    '<p>'+link(r.official,"ITA 案件")+cbpSearch()+(r.scopeUrl?link(r.scopeUrl,r.stage+"原文"):"")+
+    (r.reference?link(r.reference.url,r.reference.date+" 案号关联公告"):"")+'</p>'+
+    (r.retained || r.missingPage ? '<p class="case-review">未取得最新案件页，请复核</p>' : "")+
+    (r.noHts ? '<p>ITA 案件页未列税号</p>' : "")+
+    line("ITA 现行十位号",r.exact)+line("ITA 八位子目",r.prefixes)+line("公告列名",r.supplement)+
+    line("按产品描述及换号表提示",r.hints,"case-review")+line("基础库税号及别名",r.refs.filter(n=>!r.retiredLocal.includes(n)))+
+    line("基础库未匹配现行编码",r.retiredLocal,"case-review")+
+    line("旧号、短码或格式待核，不直接计税",r.raw,"case-review")+
+    (r.id==="A-570-899" ? '<p>'+canvasReference()+'</p>' : !r.deposit ? '<p>未收录企业保证金率，请查商务部及 CBP 指令。</p>' : "")+'</article>';
+  els.caseResults.innerHTML = matches.map(show).join("") || (company
+    ? "<p>没有匹配的列名记录。请核对英文名、案号和原产国，不能据此选用其他企业率。</p>"
+    : "<p>未查到关联记录。请核对案号及商品范围。</p>");
+  els.caseResults.scrollTop=0;
 }
 
 function caseLink(id) {
@@ -1156,6 +1268,8 @@ function renderAuditDetails(audit) {
     group(label,(audit.scopeRows || []).filter(x=>x.type===type),r=>
       `<p>${caseLink(r.id)} · ${escapeHtml(formatStaticHtsDigits(r.code))}${r.retained ? " · 沿用旧记录" : ""}</p>`);
   }
+  group("企业保证金公告 · 暂停引用",audit.deposits?.paused || [],r=>
+    '<p>' + caseLink(r.id) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
   group("历史案件 · 不用于税号匹配",(audit.withoutHts || []).filter(r=>r.disposition),r=>{
     const d = r.disposition;
     const link = /^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(d.url)
@@ -1339,8 +1453,21 @@ function renderSearchHistory() {
     .join("");
 }
 
+function renderSplitGuide(guide, options) {
+  els.searchGuide.classList.remove("hidden");
+  els.searchGuide.innerHTML = '<p class="transfer-intro"><strong>旧号 ' + escapeHtml(formatStaticHtsDigits(guide.previous)) +
+    ' 于 2026-07-01 拆分</strong> · <a target="_blank" rel="noopener noreferrer" href="' +
+    escapeHtml(guide.url) + '">USITC 换号表第 ' + guide.page + ' 页 ↗</a><br>' +
+    '请按材质、用途和归类选择现行号。旧号的 232 条款不自动转用。' +
+    (options.length < guide.options.length ? ' 部分后续号未见于当前税表，请核对最新版本。' : '') + '</p>' +
+    options.map(({code,label})=>'<button type="button" class="transfer-option" data-successor="' +
+      code+'"><strong>'+escapeHtml(formatStaticHtsDigits(code))+' →</strong>'+escapeHtml(label)+'</button>').join("");
+}
+
 async function search(query, force = false) {
+  const request = ++state.searchRequest;
   if (!query || ([...query].length < 2 && !/[\u3400-\u9fff]/.test(query))) {
+    setLoading(false);
     showSearchPrompt("请输入至少 2 个字符，或输入中文品名 / HTS CODE。");
     return;
   }
@@ -1352,9 +1479,28 @@ async function search(query, force = false) {
   setLoading(true);
   try {
     const data = await api(`/api/search?q=${encodeURIComponent(query)}${force ? "&refresh=1" : ""}`);
-    state.rows = hydrateDescriptionTranslations(
-      await attachClassificationPaths(data.value || [], force)
-    );
+    if (request !== state.searchRequest) return;
+    const split = splitGuide(query);
+    if (split && !(data.value || []).some(row=>normalizeStaticHtsDigits(row.htsno)===split.previous)) {
+      const checks = await Promise.all(split.options.map(async option=>{
+        const result = await api("/api/search?q="+option.code);
+        return result.value?.some(row=>normalizeStaticHtsDigits(row.htsno)===option.code);
+      }));
+      if (request !== state.searchRequest) return;
+      const options = split.options.filter((_,i)=>checks[i]);
+      showSearchPrompt("请选择上方后续税号后查看税率和监管条件。");
+      els.resultTitle.textContent = "历史税号查询";
+      els.emptyState.classList.toggle("hidden", options.length>0);
+      if (!options.length) els.emptyState.textContent = "未找到现行后续号，请查阅 USITC 换号表。";
+      renderSplitGuide(split,options);
+      saveSearchHistory(query);
+      renderSearchHistory();
+      return;
+    }
+    const rows = hydrateDescriptionTranslations(await attachClassificationPaths(data.value || [], force));
+    if (request !== state.searchRequest) return;
+    state.rows = rows;
+    els.emptyState.textContent = "没有符合条件的结果。";
     state.visibleRows = state.rows;
     state.dataKind = "search";
     saveSearchHistory(query);
@@ -1370,13 +1516,14 @@ async function search(query, force = false) {
     renderRows(state.visibleRows);
     selectFirstSelectable();
   } catch (error) {
-    showMessage(error.message);
+    if (request === state.searchRequest) showMessage(error.message);
   } finally {
-    setLoading(false);
+    if (request === state.searchRequest) setLoading(false);
   }
 }
 
 async function loadChapter(chapter, force = false) {
+  const request = ++state.searchRequest;
   state.lastChapter = chapter;
   els.chapterSelect.value = chapter;
   state.dataKind = "chapter";
@@ -1384,6 +1531,7 @@ async function loadChapter(chapter, force = false) {
   setLoading(true);
   try {
     const data = await api(`/api/chapter?chapter=${encodeURIComponent(chapter)}${force ? "&refresh=1" : ""}`);
+    if (request !== state.searchRequest) return;
     state.rows = buildStaticSearchCandidates(data.value || []).map((candidate) => candidate.row);
     state.visibleRows = state.rows;
     state.dataKind = "chapter";
@@ -1395,9 +1543,9 @@ async function loadChapter(chapter, force = false) {
     renderRows(state.visibleRows);
     selectFirstSelectable();
   } catch (error) {
-    showMessage(error.message);
+    if (request === state.searchRequest) showMessage(error.message);
   } finally {
-    setLoading(false);
+    if (request === state.searchRequest) setLoading(false);
   }
 }
 
@@ -1405,6 +1553,7 @@ async function refreshData() {
   setLoading(true);
   try {
     await api("/api/refresh", { method: "POST" });
+    if (els.casePanel.open) loadCasePanel();
     await loadPolicyRules(true);
     await loadUstrExclusionRows(true);
     await loadForcedLaborExemptions(true);
@@ -1517,7 +1666,7 @@ function renderAdditionalCodes(row) {
           ? parseAdditionalPercent(state.ustrExclusionRows.get(rule.code)?.general || "") : null;
         const rate = rule.exemptionStatus === "多选1" ? "多选1" : rule.rate != null
           ? `+${rule.rate}%` : loadedRate?.auto ? `+${formatRateNumber(loadedRate.rate)}%` : "需判断";
-        return `<span class="code-tag" title="${escapeHtml(rule.summaryZh || "")}">${escapeHtml(rule.shortLabel)} ${escapeHtml(rule.code || "")} ${escapeHtml(rate)}${rule.ustrProductCondition ? "（条件豁免待确认）" : ""}</span>`;
+        return `<span class="code-tag" title="${escapeHtml(rule.summaryZh || "")}">${escapeHtml(rule.shortLabel)} ${escapeHtml(rule.code || "")} ${escapeHtml(rate)}${rule.ustrReview ? "（"+escapeHtml(rule.exemptionStatus)+"）" : rule.ustrProductCondition?.available ? "（条件豁免待确认）" : ""}</span>`;
       })
       .join("");
   }
@@ -2276,11 +2425,13 @@ function finishProduct(row, adItems, rules = []) {
   els.adMatches.innerHTML = adItems.join("") || '<span>AD/CVD · 未匹配案件，仍需核对商品范围</span>';
   const transfers = transferAlerts(row.htsno, state.syncSources);
   for (const entry of transfers) {
-    els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。${entry.missing.length ? "两表仍有 " + entry.missing.length + " 项标记差异，详见数据中心。" : ""}请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a>${renderNoteCoverage(entry.coverage)}</p>`;
+    const guide = splitGuide(entry.previous);
+    const label = guide?.options.find(item=>item.code===normalizeStaticHtsDigits(row.htsno))?.label;
+    els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。${label ? "当前分支为" + escapeHtml(label) + "。" : ""}${entry.missing.length ? "两表仍有 " + entry.missing.length + " 项标记差异，详见数据中心。" : ""}请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(guide?.url || entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a>${renderNoteCoverage(entry.coverage)}</p>`;
   }
   const pending = rules.some(rule => rule.ustrProductCondition?.available && !rule.exclusionApplies);
   const excluded = rules.filter(rule => rule.exclusionApplies || rule.exempt).map(rule => rule.code);
-  const risks = [transfers.length ? "旧税号关联待核" : "", state.dutyError ? "附加税数据不全" : "", pending ? "产品排除待确认" : "",
+  const risks = [rules.some(rule=>rule.ustrReview) ? "301 排除期限请复核" : "", transfers.length ? "旧税号关联待核" : "", state.dutyError ? "附加税数据不全" : "", pending ? "产品排除待确认" : "",
     excluded.length ? `${excluded.length} 项已排除` : "", state.adAlert ? "AD/CVD 待核" : "",
     !state.epaFlags || !state.fdaFlags ? "监管标记未完整加载" : "",
     state.certificationMatches.length ? `监管提示 ${state.certificationMatches.length} 项` : ""].filter(Boolean);
@@ -2290,7 +2441,7 @@ function finishProduct(row, adItems, rules = []) {
     ...state.certificationMatches.map(match => match.nameZh)].filter(Boolean).join(" / ");
   const snapshot = { origin: "CN", code: row.htsno, title: els.railProduct.textContent, general: row.general || "--",
     surcharge: els.surchargeRate.textContent, combined: [combined, unit].filter(Boolean).join(" "),
-    day: easternDay(), time: Date.now(), details };
+    day: easternDay(new Date()), time: Date.now(), details };
   state.currentResult = snapshot;
   els.copyProduct.disabled = false;
   if (!state.dutyError) {
@@ -2506,7 +2657,6 @@ async function loadAdditionalDuties(row) {
   state.dutyError = false;
   state.adAlert = "";
   clearEstimate("正在核对附加税项…");
-  const exclusionContext = getUstrExclusionContext(row);
   let rules = buildAdditionalDutyRules(row);
   state.additionalDutyBreakdown = [];
   els.additionalRate.value = "0";
@@ -2582,7 +2732,9 @@ async function loadAdditionalDuties(row) {
     }
     adCvdItems = (adCvd.value || []).map(renderAdCvdRestrictionItem);
     if (adCvd.itaUnavailable) adCvdItems.push('<div class="restriction-empty">ITA 补充数据读取失败，当前仅核对基础案件库。</div>');
-    if (adCvd.value?.length) state.adAlert = adCvd.value.every(x=>x.evidence==="exclusion")
+    if (adCvd.value?.length) state.adAlert = adCvd.value.some(x=>x.matchType==="scope-transfer")
+      ? "AD/CVD 旧号与商品范围有关联，需复核公告及企业保证金率。未自动计税。"
+      : adCvd.value.every(x=>x.evidence==="exclusion")
       ? "AD/CVD 书面范围含排除条款，请核对商品描述，未自动计税。"
       : adCvd.value.every(x=>x.matchType==="notice")
         ? "AD/CVD 调查公告提及该税号，当前适用状态待核，未自动计税。"
@@ -2626,7 +2778,7 @@ async function loadAdditionalDuties(row) {
     }
 
     const rowsByCode = new Map((data.value || []).map((item) => [item.htsno, item]));
-    rules = applyChapter99ExclusionRules(rules, rowsByCode, row, exclusionContext);
+    rules = applyChapter99ExclusionRules(rules, rowsByCode, row, getUstrExclusionContext(row));
 
     let additionalRate = 0;
     const additionalDutyBreakdown = [];
@@ -2685,6 +2837,20 @@ async function loadAdditionalDuties(row) {
           .map((entry) => `${entry.displayLabel || entry.shortLabel} ${formatRateNumber(entry.rate)}%${entry.hasPossibleExemption ? "（有豁免）" : ""}`)
           .join(" + ")}；不含普通关税及 MPF/HMF`
       : "未自动计入附加税；不含普通关税及 MPF/HMF";
+    const transfer232 = transferAlerts(row.htsno, state.syncSources).filter(entry=>entry.id==="section232");
+    if (transfer232.length) {
+      const unresolved = [...new Set(transfer232.flatMap(entry=>entry.coverage?.missing.map(v=>noteLabels[v.note]) || []))];
+      els.surchargeBreakdown.textContent += " · 232 换号待核，小计未沿用旧号" +
+        (unresolved.length ? "的" + unresolved.join("、") : "") + "加征。";
+    }
+    const periodWarning = rules.find(rule=>rule.ustrReview);
+    if (excludedRules.length) {
+      const {reminder,issue} = reviewUstrPeriod(state.review,Date.now());
+      if (reminder) els.surchargeBreakdown.textContent += " · 301 排除" + reminder;
+      if (state.review && issue) els.surchargeBreakdown.textContent += " · " + issue + "，请核对最新公告";
+    }
+    if (periodWarning) els.surchargeBreakdown.textContent += " · " + periodWarning.exemptionCode +
+      " " + periodWarning.ustrReview + "保留基础加征项。";
     if (excludedSummary) {
       els.surchargeBreakdown.textContent += `；${excludedSummary}`;
     }
@@ -3114,6 +3280,7 @@ function renderUstrProductCondition(rule) {
 function renderExemptionDetails(rule) {
   const possible = rule.possibleExemptions || [];
   const hasExactExclusion = rule.exempt || rule.exclusionApplies;
+  if (rule.ustrReview) return '<p class="estimate-notice">' + escapeHtml(rule.summaryZh) + '</p>';
   if (!hasExactExclusion && !possible.length) {
     return "";
   }
@@ -3186,6 +3353,49 @@ function classificationRowKey(row) {
   return `${normalizeStaticHtsDigits(row?.htsno)}|${String(row?.description || "").trim().toLowerCase()}`;
 }
 
+function renderDepositReview(review, company = "", productView = false) {
+  const table = tableFor(review);
+  if (!table) return '<small class="adcvd-scope case-review">' +
+    escapeHtml(review.paused || "公告版本待核") + '，暂停展示保证金率。请查看最新指令。</small>';
+  const ad = review.id.startsWith("A-");
+  const stage = table.preliminary ? "初裁" : ad ? "反倾销令" : "反补贴令";
+  const link = (doc,label) => '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-' +
+    doc.date + '/html/' + doc.number + '.htm">' + doc.date + ' ' + label + ' ↗</a>';
+  const named = companyRows(review,company);
+  const candidates = named.length ? named.length + (ad ? " 组产销关系" : " 条企业记录") : "仅有中国统一实体率";
+  const line = row => {
+    const who = row.group ? '<strong>' + (ad ? "中国统一实体" : "其他企业") + ' · ' + row.group + '</strong>'
+      : ad ? '<div>生产商　' + escapeHtml(row.producer) + '</div><div>出口商　' + escapeHtml(row.exporter) + '</div>'
+      : '<div>列名企业　' + escapeHtml(row.company) + '</div>';
+    return '<li>' + who + '<div class="deposit-values"><b>公告保证金率 ' + row.percent + '%</b>' +
+      (ad ? '<span>倾销幅度 ' + row.margin + '%</span>' : '') + '</div>' +
+      (row.corrected ? '<small>已按修正初裁更正生产商，自 2026-10-01 追溯适用。</small>' : '') +
+      (row.footnote ? '<small>请核对公告脚注 ' + row.footnote + (row.group ? ' 的实体范围。' : ' 的关联企业范围。') + '</small>' : '') +
+      (row.adverse ? '<small>公告标注采用不利推定。</small>' : '') + '</li>';
+  };
+  const group = table.rows.find(row=>row.group);
+  const broad = !company && group ? '<details class="deposit-group"><summary>' +
+    (ad ? "中国统一实体" : "其他企业") + '条款 · 须单独核对</summary><p>未找到企业不能直接套用该比例。</p><ul>' +
+    line(group) + '</ul></details>' : '';
+  const filter = productView && named.length ? '<label class="deposit-filter">筛选本案企业' +
+    '<input type="search" placeholder="输入生产商或出口商英文名" autocomplete="off" data-deposit-filter="' +
+    review.id + '" data-notice="' + review.number + '"></label>' +
+    '<p role="status" class="deposit-missing" hidden>本表未找到列名企业。请核对英文名及 CBP 指令，不能据此判断免税或直接套用其他企业率。</p>' : "";
+  const list = named.length ? '<ul class="deposit-companies" tabindex="0" aria-label="公告企业记录">' +
+    named.map(line).join("") + '</ul>' : "";
+  const stale = Date.now() - Date.parse(review.through + "T23:59:59Z") > 2 * 86400000;
+  return '<details class="deposit-review"' + (company ? " open" : "") + '><summary>保证金公告 · ' + stage +
+    (table.amendment ? "及修正" : "") + ' · ' + candidates + '</summary>' +
+    '<p>公告检索截至 ' + escapeHtml(review.through) + (stale ? '，快照较旧' : '') + '。仅供查证，未自动计税。</p>' +
+    (company ? list : "") +
+    '<p>' + link(table.source,stage) + (table.amendment ? '　' + link(table.amendment,"修正初裁") : "") +
+    (productView ? "　" + cbpSearch() : "") + '</p>' +
+    '<p>' + depositContext(review.id) + '</p><p class="deposit-caution">' +
+    (ad ? '请同时核对生产商与出口商，勿将倾销幅度当作保证金率。' : '请核对列名主体及关联企业。') +
+    '实际适用以商品范围、入境日及 CBP 指令为准。</p>' +
+    filter + (company ? "" : list) + broad + '</details>';
+}
+
 function renderAdCvdRestrictionItem(match) {
   const types = match.orderTypes?.length ? match.orderTypes.join("/") : "AD/CVD";
   const cases = match.caseNumbers?.length ? match.caseNumbers.join(" / ") : "案号待核";
@@ -3193,7 +3403,8 @@ function renderAdCvdRestrictionItem(match) {
   const exclusion = match.evidence === "exclusion";
   const evidence = ({exclusion:"书面范围 · 排除条款",scope:"书面范围提及",exact:"十位税号列名",prefix:"八位子目提示"})[match.evidence];
   const isCanvas = match.caseNumbers?.includes("A-570-899") && match.htsDigits === "3921190000" && !exclusion;
-  const matchedHts = isCanvas && match.matchType === "broader"
+  const matchedHts = match.matchType==="scope-transfer" ? "旧号 " + match.htsCode + " → " + match.matchedHts
+    : isCanvas && match.matchType === "broader"
     ? match.htsAliases.map(formatStaticHtsDigits).join(" / ")
     : !isCanvas && match.matchedHts && match.matchedHts !== match.htsCode
     ? `${match.htsCode || "--"} → ${match.matchedHts}`
@@ -3223,6 +3434,7 @@ function renderAdCvdRestrictionItem(match) {
         · ${escapeHtml(match.notice.date)} · ${escapeHtml(match.notice.stage)}公告${match.retained ? " · 沿用旧记录" : ""}
         ${/^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(match.notice.followUp || "") ?
           ` · <a href="${escapeHtml(match.notice.followUp)}" target="_blank" rel="noopener noreferrer">后续公告 ↗</a>` : ""}
+        ${match.matchType==="scope-transfer" ? '<a href="'+escapeHtml(splitGuide(match.htsDigits).url)+'" target="_blank" rel="noopener noreferrer"> USITC 换号表 ↗</a>' : ""}
         <br>${escapeHtml(match.reason)}
       </small>` : ""}
       ${match.itaCheckedAt && !isCanvas ? `<small class="adcvd-scope">
@@ -3233,9 +3445,12 @@ function renderAdCvdRestrictionItem(match) {
       ${!match.itaCheckedAt && !isCanvas && !match.notice ? `<small class="adcvd-scope">
         本地整理表 · ${match.matchLength === 10 ? "十位税号" : Number(match.matchLength || match.htsDigits?.length) + " 位前缀"} · ${(match.caseNumbers || []).map(caseLink).join(" / ")} · 需复核现行范围
       </small>` : ""}
+      ${!exclusion && match.deposit && match.deposit.id === cases ? renderDepositReview(match.deposit,"",true) :
+        !exclusion && !isCanvas ? '<small class="adcvd-scope">企业保证金率待核　' + cbpSearch() + '</small>' : ""}
       ${isCanvas ? `<small class="adcvd-scope">
         ${escapeHtml(match.reason)} 仅凭税号不能判定征税，估算未自动计入反倾销税。
         <a href="https://beta.trade.gov/adcvd?adcvdcase=A-570-899" target="_blank" rel="noopener noreferrer">美国商务部案件范围 ↗</a>
+        <br>${canvasReference()}　${cbpSearch()}
       </small>` : ""}
     </div>
   `;
@@ -3514,7 +3729,7 @@ function calculate() {
   const value = readNumber(els.customsValue);
   const validFees = showFeeReference();
   els.feeHint.textContent = state.adAlert || state.cottonAssessment || state.cottonError ? "有待核项目" : "";
-  if ([els.generalRate, els.additionalRate, els.hmfRate, els.specificDuty, els.adCvdRate, els.cottonWeightKg, els.cottonFeeRate, els.exciseAmount, els.pgaFeeAmount, els.clearanceFee].some(input => readNumber(input) < 0)) return clearEstimate("金额、数量和费率不能为负数。");
+  if ([els.generalRate, els.additionalRate, els.hmfRate, els.specificDuty, els.adCvdRate, els.cvdRate, els.cottonWeightKg, els.cottonFeeRate, els.exciseAmount, els.pgaFeeAmount, els.clearanceFee].some(input => readNumber(input) < 0)) return clearEstimate("金额、数量和费率不能为负数。");
   if (state.dutyPending) return clearEstimate("正在核对附加税项…");
   if (state.dutyError) return clearEstimate("附加税读取失败，无法提供完整估算。请刷新后重试。");
   if (!validFees) return clearEstimate("请在下方核对 499 MPF 设置。");
@@ -3529,7 +3744,8 @@ function calculate() {
   const clearanceFee = readNumber(els.clearanceFee);
   const cottonWeight = readNumber(els.cottonWeightKg);
   const cottonRate = readNumber(els.cottonFeeRate);
-  const adCvdRate = readNumber(els.adCvdRate);
+  const adRate = readNumber(els.adCvdRate);
+  const cvdRate = readNumber(els.cvdRate);
   const mpfRate = readNumber(els.mpfRate);
   const mpfMin = readNumber(els.mpfMin);
   const mpfMax = readNumber(els.mpfMax);
@@ -3537,7 +3753,8 @@ function calculate() {
   const cottonFee = els.cottonFeeEnabled.checked
     ? cottonWeight * cottonRate
     : 0;
-  const adCvd = value * (adCvdRate / 100);
+  const adDeposit = value * (adRate / 100);
+  const cvdDeposit = value * (cvdRate / 100);
   const exciseAmount = readNumber(els.exciseAmount);
   const pgaFeeAmount = readNumber(els.pgaFeeAmount);
   const manualAssessmentDetails = calculateManualAssessments(state.manualAssessments);
@@ -3564,7 +3781,7 @@ function calculate() {
 
   const hmf = els.hmfEnabled.checked ? Math.round(value * hmfRate) / 100 : 0;
   const feeTotal = mpf + hmf + manualUserFeeTotal;
-  const specialAssessmentTotal = cottonFee + adCvd + exciseAmount + manualExciseTotal + pgaFeeAmount + manualCommodityTotal;
+  const specialAssessmentTotal = cottonFee + adDeposit + cvdDeposit + exciseAmount + manualExciseTotal + pgaFeeAmount + manualCommodityTotal;
   const total = baseDuty + extraDuty + feeTotal + specialAssessmentTotal + clearanceFee;
 
   els.baseDuty.textContent = money.format(baseDuty);
@@ -3593,8 +3810,8 @@ function calculate() {
     cottonFee,
     cottonWeight,
     cottonRate,
-    adCvd,
-    adCvdRate,
+    adDeposit, adRate,
+    cvdDeposit, cvdRate,
     exciseAmount,
     pgaFeeAmount,
     manualUserFeeDetails,
@@ -3692,11 +3909,18 @@ function renderTaxBreakdown(calc) {
       note: cottonSource
     },
     {
-      title: "反倾销/反补贴",
-      subtitle: "AD/CVD cash deposit",
-      rate: calc.adCvdRate ? `税率：${formatRateNumber(calc.adCvdRate)}%` : "未录入",
-      amount: calc.adCvd,
-      note: "按 Commerce/CBP 案件税率手动录入，通常不由 HTS 普通税率自动判断。"
+      title: "反倾销保证金",
+      subtitle: "AD cash deposit",
+      rate: "手动录入 " + formatRateNumber(calc.adRate) + "%",
+      amount: calc.adDeposit,
+      note: "按完税价格试算，请核对生产商、出口商和适用指令。"
+    },
+    {
+      title: "反补贴保证金",
+      subtitle: "CVD cash deposit",
+      rate: "手动录入 " + formatRateNumber(calc.cvdRate) + "%",
+      amount: calc.cvdDeposit,
+      note: "按完税价格试算，请核对企业及关联公司范围。"
     },
     {
       title: "消费税/固定税费",
@@ -4505,14 +4729,23 @@ async function loadStaticData(file, force = false) {
 }
 
 async function fetchStaticFile(file, force) {
-  const response = await fetch(new URL(`data/${file}`, document.baseURI), {
-    headers: { accept: "application/json" },
-    cache: force ? "reload" : "no-cache"
-  });
-  if (!response.ok) {
-    throw new Error(`Static data missing: ${file}`);
+  const url = new URL("data/" + file, document.baseURI);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: { accept: "application/json" },
+        cache: force || attempt ? "reload" : "no-cache"
+      });
+    } catch (error) {
+      if (attempt || error.name !== "TypeError") throw error;
+    }
+    if (response?.ok) return response.json();
+    if (response && (attempt || ![502,503,504].includes(response.status))) {
+      throw new Error("静态数据读取失败 " + file + " · HTTP " + response.status);
+    }
+    await new Promise(resolve=>setTimeout(resolve,350));
   }
-  return response.json();
 }
 
 function setLoading(isLoading) {

@@ -29,6 +29,7 @@ try {
   }
   const {event, feeds, state} = result;
   const issues = {...event.alerts};
+  if (state.reminder) console.log("::warning::" + printable(state.reminder));
   if (state.mismatchSince != null) issues.publish = "主分支与 Pages 数据清单未对齐";
   if (process.env.DEPLOY_RESULT && process.env.DEPLOY_RESULT !== "success")
     issues.deployment = "触发本次复验的部署结果为 " + process.env.DEPLOY_RESULT;
@@ -39,6 +40,7 @@ try {
   for (const f of feeds || []) summary.push("| "+f.id+" | "+f.level+" | "+printable(f.count)+
     " | "+printable([...f.reasons,...f.notes].join(" · "))+" |");
   summary.push("");
+  if (state.reminder) summary.push(printable(state.reminder));
   if (event.waiting) summary.push("发布尚未确认，或有另一项工作流仍在运行。");
   for (const [id,text] of Object.entries(issues)) summary.push("- "+printable(id)+" · "+printable(text));
   if (!Object.keys(issues).length && !event.waiting) summary.push("核对通过，待核提示保留。");

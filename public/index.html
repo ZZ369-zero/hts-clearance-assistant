@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美国 HTS 清关税金助手</title>
-    <link rel="stylesheet" href="./styles.css?v=20261230-local-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261231-review-8" />
   </head>
   <body>
     <div class="app-shell">
@@ -41,13 +41,26 @@
                 class="secondary-button sync-toggle"
                 type="button"
                 aria-expanded="false"
-                aria-controls="reviewStatus syncSourceList"
+                aria-controls="casePanel reviewStatus syncSourceList"
               >
                 展开详情
               </button>
               <button id="syncRefreshAll" class="secondary-button" type="button">全部刷新</button>
             </div>
           </div>
+          <details id="casePanel" class="case-panel">
+            <summary>对华反倾销 / 反补贴案件检索</summary>
+            <div class="case-filters">
+              <label>查案号、商品名或 HTS 编码
+                <input id="caseSearch" type="search" placeholder="例如 A-570-223、货厢盖、8708295150" autocomplete="off">
+              </label>
+              <label>按公告企业英文名筛选
+                <input id="companySearch" type="search" placeholder="例如 Ningbo Scarman，可单独搜索" autocomplete="off">
+              </label>
+            </div>
+            <p id="caseCount" role="status"></p>
+            <div id="caseResults"></div>
+          </details>
           <div id="reviewStatus" class="review-status"></div>
           <div id="syncSourceList" class="sync-source-list">
             <div class="sync-empty">正在读取数据源状态...</div>
@@ -300,8 +313,12 @@
                     <input id="cottonWeightKg" type="number" min="0" step="0.001" value="0" />
                   </label>
                   <label>
-                    AD/CVD %
-                    <input id="adCvdRate" type="number" min="0" step="0.0001" value="0" />
+                    反倾销 AD %
+                    <input id="adCvdRate" type="number" min="0" step="0.0001" value="0" aria-describedby="depositNote" />
+                  </label>
+                  <label>
+                    反补贴 CVD %
+                    <input id="cvdRate" type="number" min="0" step="0.0001" value="0" aria-describedby="depositNote" />
                   </label>
                   <label>
                     消费税/固定税费 USD
@@ -312,6 +329,7 @@
                     <input id="pgaFeeAmount" type="number" min="0" step="0.01" value="0" />
                   </label>
                 </div>
+                <p id="depositNote" class="assessment-notice">双反保证金按完税价格分项试算。请核实企业组合、入境日及 CBP 指令后分别填写，勿重复录入合计率。</p>
                 <p id="assessmentNotice" class="assessment-notice">选择 HTS CODE 后自动检查棉费；其他专项费用可按官方或报关资料手动录入。</p>
                 <div id="feeMatchPanel" class="fee-match-panel hidden">
                   <div class="assessment-subheading">
@@ -386,6 +404,6 @@
       <div id="comparison"></div><div id="viewedList" class="library-list"></div>
     </dialog>
     <div role="status" id="actionMessage" class="action-message"></div>
-    <script src="./app.js?v=20261230-flags-5" type="module"></script>
+    <script src="./app.js?v=20261231-review-8" type="module"></script>
   </body>
 </html>
