@@ -2640,6 +2640,12 @@ dd {
 .deposit-values {display:flex; gap:3px 16px; align-items:baseline; flex-wrap:wrap; font-variant-numeric:tabular-nums}
 .deposit-values b {color:#163f70; font-size:14px}
 .deposit-values span {color:#54677b}
+.deposit-instruction {margin:7px 0; padding:7px 10px; border-left:3px solid #387a9b; background:#e8f2f7; font-size:12px; line-height:1.7}
+.cbp-case {display:contents}
+.cbp-health {padding:9px 11px; border:1px solid #c9e2da; border-radius:6px; background:#eff8f5; color:#155448; line-height:1.7; overflow-wrap:anywhere}
+.cbp-warning {border-color:#e7c693; background:#fff6e9; color:#793e0a}
+.cbp-warning a,.cbp-health a {color:#155696; text-decoration:underline}
+.deposit-subcase {color:#15556d; font-size:12px; font-weight:650; font-variant-numeric:tabular-nums}
 .deposit-group summary {color:#804307}
 .deposit-review .deposit-filter {display:block; margin-top:9px; font-size:13px; font-weight:650}
 .deposit-filter input {display:block; width:100%; margin-top:4px; font-size:14px}

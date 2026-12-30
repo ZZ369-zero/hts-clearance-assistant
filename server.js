@@ -1753,6 +1753,8 @@ async function handleApi(req, res, url) {
     ]);
     const ita = await readFile(path.join(publicDir, "data", "ita-cases.json"), "utf8")
       .then(JSON.parse).catch(() => null);
+    if (ita) ita.cbpStatus = await readFile(path.join(publicDir, "data", "cbp-status.json"), "utf8")
+      .then(JSON.parse).catch(() => null);
     const matches = addItaCases(hts, findAdCvdMatches(hts, data), ita);
     sendJson(res, 200, {
       hts,

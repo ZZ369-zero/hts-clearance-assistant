@@ -135,10 +135,11 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   const scopeRows = scopeAudit(ita.cases, prefixes);
   const official = checks.adcvdOfficial;
   official.scopeRows = scopeRows;
-  const deposits = depositAudit(ita,latestReference);
+  const deposits = depositAudit({...ita,cbpStatus:read("cbp-status")},latestReference,now);
   official.deposits = deposits;
-  official.summary += " · 保证金公告可查 " + deposits.available + " 案，列名企业或产销组合 " + deposits.named + " 条";
-  if (deposits.pending.length) official.warning += " · " + deposits.pending.length + " 案保证金执行依据待核";
+  official.summary += " · 保证金表可查 " + deposits.available + " 案，列名企业或产销组合 " + deposits.named + " 条";
+  if (deposits.cbp.alerts.length) official.warning += " · CBP 核查预警 " + deposits.cbp.alerts.length + " 案";
+  if (deposits.stopped.length) official.summary += " · " + deposits.stopped.length + " 案停止暂停清算";
   if (deposits.paused.length) official.warning += " · " + deposits.paused.length + " 案保证金表暂停引用";
   official.summary += " · 已核书面范围关联 " + scopeRows.filter(x=>x.type==="scope").length +
     " 条 · 排除条款提示 " + scopeRows.filter(x=>x.type==="exclusion").length + " 条";

@@ -29,7 +29,7 @@ assert.deepEqual(noticeFor(ptmeg).unresolved,["3404915150"]);
 assert.deepEqual(match("3404915150",ptmeg),[]);
 assert.deepEqual(match("3404905150",ptmeg),[]);
 assert.equal(match("3907290000",ptmeg).length,1);
-const ita = read("ita-cases");
+const ita = {...read("ita-cases"),cbpStatus:read("cbp-status")};
 const shortOnly = {cases:[{case:"C-570-175",codes:[],prefixes:["87042301"],unparsedNumbers:["8704.10"]}]};
 assert.equal(addItaCases("8704230190",[],shortOnly)[0].matchType,"prefix");
 assert.deepEqual(addItaCases("8704100000",[],shortOnly),[]);
@@ -186,23 +186,48 @@ assert.throws(()=>buildCaseIndex({entries:[]},{cases:[truckAd],withoutHts:[truck
 console.log("AD/CVD searchable case index, primary notice validation and historical scope split passed.");
 
 import { depositTables } from "../public/deposit-tables.js";
-import { depositReview, companyRows, tableFor, depositAudit, latestDepositSource } from "../public/deposit-review.js";
-const sourceSnapshot = {discoveryError:false, discovery:{through:"2026-12-30"}};
+import { instructions, instructionTables } from "../public/cbp-instructions.js";
+import { cbpSummary, checkInstruction } from "../public/cbp-watch.js";
+import { caseAlert, depositReview, instructionFor, companyRows, tableFor, depositAudit, latestDepositSource } from "../public/deposit-review.js";
+const verifiedAt=new Date().toISOString().replace(/\.\d{3}Z$/,"Z");
+const cbpStatus={attemptedAt:verifiedAt,cases:Object.fromEntries(Object.entries(instructions).map(
+  ([id,v])=>[id,{message:v.number,revision:v.revision,verifiedAt,status:"ok"}]))};
+const sourceSnapshot = {discoveryError:false, discovery:{through:"2026-12-30"},cbpStatus};
 const reviewed = (record,snapshot=sourceSnapshot)=>depositReview(record,snapshot,latestReference(record));
-let namedRows=0, groupRows=0;
-for (const [id,table] of Object.entries(depositTables)) {
+let namedRows=0, groupRows=0, verifiedRows=0;
+const fixtures = [];
+const pins=JSON.parse(readFileSync(new URL("./cbp-pins.json",import.meta.url),"utf8"));
+assert.deepEqual(Object.keys(instructions).sort(),Object.keys(pins).sort());
+for (const [id,table] of Object.entries({...depositTables,...instructionTables})) {
   const latest=latestDepositSource(table);
   const record={case:id,product:table.product,scope:{digest:table.scope},noHts:!table.scope,
     checkedAt:"2026-12-30T00:00:00Z",
     notice:"https://www.federalregister.gov/documents/"+latest.date.replaceAll("-","/")+"/"+latest.number+"/sample"};
   const review=reviewed(record);
-  assert.ok(tableFor(review),id);
+  fixtures.push(record);
+  const cbp=instructionFor(review);
+  assert.deepEqual([cbp.number,cbp.imn,cbp.notice,cbp.effective,cbp.sent],
+    [pins[id].message,pins[id].imn,latest.number,pins[id].effective,pins[id].sent]);
+  if (id==="C-570-221") {
+    assert.equal(cbp.stopped,true);
+    assert.equal(tableFor(review),null);
+    assert.equal(tableFor({...review,stopped:false}),null);
+    assert.equal(cbp.number,"6331401");
+  } else {
+    assert.ok(tableFor(review),id);
+    for (const row of tableFor(review).rows) {
+      if (row.caseId) {
+        assert.ok(row.caseId.startsWith(id+"-") && /^[AC]-570-\d{3}-\d{3}$/.test(row.caseId));
+        verifiedRows++;
+      }
+    }
+  }
   const named=companyRows(review);
   namedRows+=named.length;
   const groups=table.rows.filter(r=>r.group);
-  groupRows+=groups.length;
-  assert.equal(groups.length,1);
-  assert.equal(groups[0].group,id.startsWith("A")?"China-wide Entity":"All Others");
+  if (!review.stopped) groupRows+=groups.length;
+  assert.equal(groups.length,depositTables[id] || ["A-570-992","C-570-107","C-570-229"].includes(id) ? 1 : 0);
+  if (groups.length) assert.equal(groups[0].group,id.startsWith("A")?"China-wide Entity":"All Others");
   assert.equal(companyRows(review,"No Such Manufacturer").length,0);
   assert.equal(companyRows(review,"All Others").length,0);
   assert.equal(companyRows(review,"...").length,0);
@@ -212,7 +237,8 @@ for (const [id,table] of Object.entries(depositTables)) {
     assert.equal(named.filter(r=>r.appendix==="III" && r.usdPerKg==="2.42").length,5);
     assert.equal(companyRows(review,"Ningxia Huahui")[0].usdPerKg,"0.96");
   } else {
-    assert.ok(named.every(row=>id.startsWith("A") ? row.producer && row.exporter && row.margin : row.company && !row.margin));
+    if (instructionTables[id]) assert.ok(named.every(row=>row.caseId && (row.company || row.exporter)));
+    else assert.ok(named.every(row=>id.startsWith("A") ? row.producer && row.exporter && row.margin : row.company && !row.margin));
     assert.ok(table.rows.every(row=>/^\d+\.\d{2}$/.test(row.percent)));
   }
   if (table.followUp) {
@@ -223,25 +249,78 @@ for (const [id,table] of Object.entries(depositTables)) {
   for (const patch of [{retained:true},{scope:{digest:"revised"}},{product:"Different product"},
       {checkedAt:null},{notice:""},{notice:record.notice.replace(latest.number,"2026-99999")}]) {
     assert.equal(tableFor(reviewed({...record,...patch})),null,id);
+    assert.equal(instructionFor(reviewed({...record,...patch})),null,id);
   }
   for (const patch of [{discoveryError:true},{failed:{[id]:"error"}},{discovery:{through:"2025-12-31"}},
       {discovery:{through:"2026-12-30",multipleLatest:[id]}}]) {
     assert.equal(tableFor(reviewed(record,{...sourceSnapshot,...patch})),null,id);
   }
 }
-assert.deepEqual([Object.keys(depositTables).length,namedRows,groupRows],[37,320,37]);
+assert.deepEqual([fixtures.length,namedRows,groupRows,verifiedRows],[54,388,39,386]);
+const fixtureSnapshot={...sourceSnapshot,cases:fixtures,withoutHts:[]};
+const cbpIndex=buildCaseIndex({entries:[]},fixtureSnapshot,[]);
+const reviewOf=id=>cbpIndex.find(r=>r.id===id).deposit;
+const audit=depositAudit(fixtureSnapshot,latestReference);
+assert.deepEqual([audit.available,audit.named,audit.paused,audit.stopped.map(r=>r.id)],[53,388,[],["C-570-221"]]);
+assert.equal(filterCaseIndex(cbpIndex,"6331401")[0].id,"C-570-221");
+assert.equal(filterCaseIndex(cbpIndex,"6335406","Hangzhou Ailong")[0].id,"C-570-915");
+assert.equal(filterCaseIndex(cbpIndex,"C570915004")[0].id,"C-570-915");
+assert.equal(filterCaseIndex(cbpIndex,"C-570-229-002","Shougang Holding").length,0);
+assert.equal(filterCaseIndex(cbpIndex,"A-570-886-027").length,1);
+assert.match(caseAlert(reviewOf("A-570-886"),"A-570-886-027"),/已停用/);
+const tyre=companyRows(reviewOf("A-570-016"),"Triangle Tyre")[0];
+assert.deepEqual([tyre.retired,tyre.caseId,tyre.percent],["A-570-016-183","A-570-016-000","76.46"]);
+assert.equal(companyRows(reviewOf("A-570-890")).length,11);
+assert.equal(companyRows(reviewOf("A-570-890"),"Fine Furniture")[0].retired,undefined);
+assert.equal(companyRows(reviewOf("A-570-890"),"Nathan Rattan")[0].retired,"A-570-890-043");
+assert.equal(companyRows(reviewOf("A-570-044"),"Sanmei")[0].retired,"A-570-044-014");
+assert.equal(companyRows(reviewOf("A-570-601"),"Shanghai Tainai")[0].retired,"A-570-601-036");
+assert.equal(companyRows(reviewOf("A-570-992")).length,0);
+assert.equal(filterCaseIndex(cbpIndex,"A-557-992-000").length,0);
+const target=fixtures.find(r=>r.case==="C-570-915");
+const stamp=Date.parse(verifiedAt);
+for (const [delay,status,blocked] of [[0,"ok",false],[18,"due",false],[36,"stale",true]]) {
+  const at=stamp+delay*3600000;
+  const result=checkInstruction(target.case,cbpStatus,at);
+  assert.deepEqual([result.status,result.blocked],[status,blocked]);
+  assert.equal(!!tableFor(depositReview(target,fixtureSnapshot,latestReference(target),at)),!blocked);
+}
+for (const patch of [{status:"inactive"},{status:"newer",related:"1234567"},{status:"unavailable"},
+    {status:"changed"},{status:"missing"},{verifiedAt:null},{revision:"different"},{message:"0000000"}]) {
+  const copy=structuredClone(fixtureSnapshot);
+  Object.assign(copy.cbpStatus.cases[target.case],patch);
+  const summary=cbpSummary(copy.cbpStatus);
+  assert.equal(summary.blocked,1);
+  assert.equal(depositAudit(copy,latestReference).available,52);
+  const row=reviewed(target,copy);
+  assert.equal(tableFor(row),null);
+  assert.deepEqual(companyRows(row),[]);
+  const warningIndex=buildCaseIndex({entries:[]},copy,[]);
+  assert.equal(filterCaseIndex(warningIndex,"C-570-915-004")[0].id,target.case);
+  assert.equal(filterCaseIndex(warningIndex,"6335406")[0].deposit.paused,row.paused);
+  if (patch.related) assert.match(filterCaseIndex(warningIndex,patch.related)[0].deposit.paused,/1234567/);
+}
+assert.equal(tableFor(reviewed(target,{...fixtureSnapshot,cbpStatus:null})),null);
+assert.equal(filterCaseIndex(cbpIndex,"A-570-106-000","Oppein").length,1);
+assert.equal(filterCaseIndex(cbpIndex,"C-570-229-000","Unknown").length,0);
+assert.equal(companyRows(reviewOf("C-570-915"),"C-570-915-004")[0].percent,"76.07");
+assert.equal(companyRows(reviewOf("C-570-229"),"Shougang Jingtang")[0].percent,"199.11");
+assert.equal(companyRows(reviewOf("A-570-904"),"A-570-904-094")[0].usdPerKg,"0.96");
+assert.equal(companyRows(reviewOf("C-570-107"),"Jiangsu Xiangsheng").length,0);
+assert.equal(companyRows(reviewOf("C-570-107"),"KM Cabinetry","Zhongshan")[0].caseId,"C-570-107-028");
+assert.equal(companyRows(reviewOf("A-570-886"),"Crown")[0].caseId,"A-570-886-000");
+assert.equal(companyRows(reviewOf("A-570-122"),"Nantong Botao")[0].retired,"A-570-122-013");
+assert.equal(companyRows(reviewOf("A-570-223")).some(row=>row.caseId),false);
+assert.equal(depositTables["A-570-220"].rows[0].percent,"95.61");
+assert.equal(tableFor(reviewOf("A-570-220")).rows[0].percent,"98.79");
+assert.equal(tableFor(reviewOf("A-570-220")).cbp.effective,"2026-11-27");
+assert.equal(tableFor(reviewOf("A-570-220")).cbp.number,"6331403");
 assert.equal(depositTables["C-570-185"].rows.length,3);
 assert.equal(depositTables["C-570-185"].rows[0].percent,"3.14");
 assert.equal(depositTables["C-570-189"].rows.length,5);
 assert.equal(depositTables["A-570-182"].rows[0].percent,"49.01");
 assert.equal(depositTables["A-570-182"].rows[0].margin,"49.08");
 assert.equal(depositTables["A-570-200"].rows[0].percent,"87.25");
-for (const [id,num,stamp] of [["C-570-915","2026-23940","2026/11/24"],["C-570-229","2026-24569","2026/12/04"]]) {
-  const hold = {case:id,notice:"https://www.federalregister.gov/documents/"+stamp+"/"+num+"/test"};
-  assert.equal(reviewed(hold).held,true);
-  assert.equal(tableFor(reviewed(hold)),null);
-  assert.equal(reviewed({...hold,notice:hold.notice.replace(num,"2026-99999")}),null);
-}
 const validatedTruck={...truckAd,checkedAt:"2026-12-29T10:00:00Z",noHts:true,codes:[],prefixes:[]};
 const proof=reviewed(validatedTruck);
 assert.equal(companyRows(proof,"ningbo scarman").length,2);
@@ -258,9 +337,9 @@ assert.equal(depositTables["C-570-212"].rows.length,12);
 assert.equal(depositTables["C-570-210"].rows[0].footnote,"10");
 const sample={...sourceSnapshot,cases:[],withoutHts:[validatedTruck]};
 const account = depositAudit(sample,latestReference);
-assert.deepEqual([account.available,account.named,account.paused.length],[1,17,36]);
+assert.deepEqual([account.available,account.named,account.paused.length],[1,17,53]);
 assert.equal(depositAudit({...sample,discoveryError:true},latestReference).available,0);
-assert.equal(checks.adcvdOfficial.deposits.available+checks.adcvdOfficial.deposits.paused.length,37);
+assert.equal(checks.adcvdOfficial.deposits.available+checks.adcvdOfficial.deposits.paused.length+checks.adcvdOfficial.deposits.stopped.length,54);
 assert.equal(checks.adcvdOfficial.deposits.available,index.filter(r=>tableFor(r.deposit)).length);
 assert.equal(tableFor(reviewed(validatedTruck,{...sourceSnapshot,discovery:{through:"2027-02-30"}})),null);
 const productProof=addItaCases("8708295150",[],sample)[0];
@@ -271,4 +350,4 @@ const searchable=buildCaseIndex({entries:[]},sample,[{htsno:"8708.29.5150"}]);
 assert.equal(filterCaseIndex(searchable,"8708295150","Ningbo Scarman").length,1);
 assert.equal(filterCaseIndex(searchable,"C-570-224","Ningbo Scarman").length,0);
 assert.equal(filterCaseIndex(searchable,"","Unknown company").length,0);
-console.log("Reviewed deposit evidence: 37 dockets, 320 named records, 37 groups, corrected roles and invalidation passed.");
+console.log("Reviewed deposit evidence: 54 CBP messages, 53 tables, 388 named records, 39 groups, corrected roles and invalidation passed.");

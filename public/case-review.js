@@ -1,5 +1,5 @@
 // The case index exposes evidence references only, never an applicable rate.
-import { companyRows, depositReview, depositProductName } from "./deposit-review.js?v=20261231-9";
+import { caseAlert, companyRows, tableFor, subcaseNumber, instructionFor, depositReview, depositProductName } from "./deposit-review.js?v=20261231-11";
 import { noticeFor, dispositionFor } from "./notice-hts.js?v=20261231-7";
 
 const docket = /^[AC]-570-\d{3}$/;
@@ -87,8 +87,16 @@ export function buildCaseIndex(local,ita,searchRows) {
 export function filterCaseIndex(rows,input,company="") {
   const q=input.trim().replace(/[.]/g,"").toLowerCase();
   const exact = /^[ac]-570-\d{3}$/.test(q);
+  const subcase=subcaseNumber(input);
   return rows.filter(r=>{
-    if (company.trim() && !companyRows(r.deposit,company).length) return false;
+    const alert=caseAlert(r.deposit,input,company.trim());
+    if (alert && (subcase || q===r.deposit.watch?.message || q===r.deposit.watch?.related)) return true;
+    if (subcase) {
+      if (company.trim()) return !!companyRows(r.deposit,company,subcase).length;
+      return !!tableFor(r.deposit)?.rows.some(row=>row.caseId===subcase);
+    }
+    if (company.trim() && !alert && !companyRows(r.deposit,company).length) return false;
+    if (q && instructionFor(r.deposit)?.number===q) return true;
     return exact ? r.id.toLowerCase()===q : r.search.includes(q) ||
       (/^\d{10}$/.test(q) && r.prefixes.includes(q.slice(0,8)));
   });

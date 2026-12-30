@@ -59,11 +59,16 @@ GitHub Pages 的同步任务由 `.github/workflows/static-pages.yml` 运行。�
 
 ### 双反企业保证金公告核查
 
-在数据同步中心展开“对华反倾销 / 反补贴案件检索”，按案号、商品或 HTS 缩小范围，再查企业英文名。也可在商品详情的“保证金公告”里直接筛选。例用 8708.29.5150 和 Ningbo Scarman Auto Parts 对照[货厢盖修正初裁](https://www.govinfo.gov/content/pkg/FR-2026-11-02/html/2026-22353.htm)。艺术画布 A-570-899 的[续令](https://www.govinfo.gov/content/pkg/FR-2022-10-12/html/2022-22152.htm)没有企业表，仅提供范围及指令核查入口。
+在数据同步中心展开“对华反倾销 / 反补贴案件检索”，按案号、完整企业子案号、CBP 消息号、商品或 HTS 缩小范围，再查企业英文名。也可在商品详情的“保证金公告”里直接筛选。例用 8708.29.5150 和 Ningbo Scarman Auto Parts 对照[货厢盖修正初裁](https://www.govinfo.gov/content/pkg/FR-2026-11-02/html/2026-22353.htm)。艺术画布 A-570-899 的[续令](https://www.govinfo.gov/content/pkg/FR-2022-10-12/html/2022-22152.htm)没有企业表，仅提供范围及指令核查入口。
 
-- 收录 38 份公报对应的 37 个对华案号，357 行含 320 条企业或产销组合及 37 条中国统一实体或其他企业记录。部分征税令引用之前的终裁表，须同时查阅两份文件。企业名筛选只定位文本，实际适用须核对书面范围、生产商和出口商、关联企业、入境日、临时措施空档、复审及 [CBP 指令](https://trade.cbp.dhs.gov/ace/adcvd/adcvd-public/)。反倾销与反补贴分别手动录入，保证金估算不代表最终清算。
+- 第十一批核查了 54 个案号对应的 54 份 [CBP 公开指令](https://trade.cbp.dhs.gov/ace/adcvd/adcvd-public/)（2026-12-30 UTC）。原有 38 份公报涉及 37 案，另补 17 案。1 案按停止暂停清算指令隐藏原比例，余下 53 案有 388 条列名企业或产销组合及 39 条中国统一实体或其他企业记录。部分征税令引用之前的终裁表，须同时查阅两份文件。企业名筛选只定位文本，实际适用须核对书面范围、生产商和出口商、关联企业、入境日、临时措施空档、复审及 [CBP 指令](https://trade.cbp.dhs.gov/ace/adcvd/adcvd-public/)。反倾销与反补贴分别手动录入，保证金估算不代表最终清算。
 - [活性炭行政复审结果](https://www.govinfo.gov/content/pkg/FR-2026-12-21/html/2026-25918.htm)中的金额为美元/公斤。核对出口商和附录 II、III 后，可在专项税费选择按重量试算并手动填写单价和重量。切换单位会清空 AD 输入，不改变单独录入的 CVD 或棉费。
-- [C-570-915](https://www.govinfo.gov/content/pkg/FR-2026-11-24/html/2026-23940.htm) 的摘要与表格不一致，[C-570-229](https://www.govinfo.gov/content/pkg/FR-2026-12-04/html/2026-24569.htm) 的补贴率尚须核对损害裁定和恢复收取指令。这两份公告仅提供核查线索，未纳入上述企业表。
+- [C-570-915](https://www.govinfo.gov/content/pkg/FR-2026-11-24/html/2026-23940.htm) 公告摘要与正文不一致，可查子案号 `C-570-915-004` 或消息 `6335406` 对照执行依据。[C-570-229](https://www.govinfo.gov/content/pkg/FR-2026-12-04/html/2026-24569.htm) 按消息 `6343401` 分别标注暂停清算与收保证金的日期。大直径石墨电极按消息 `6331403` 更新反倾销保证金参考，反补贴按 `6331401` 标注自 2026-11-27 起停止暂停清算，早期入境及后续恢复须另查。
+- 仅将企业全名、产销角色、单位和数值一致的原公告行与子案号关联。修正前指令、缺位子案号及其他国家案号不作当前企业子案号使用。对明确列名归入统一实体的企业标明 `-000`，查无结果不套用统一实体率。消息号可以在 ACE 的 Message #/Case # 栏复查。
+- [轮胎复审](https://www.govinfo.gov/content/pkg/FR-2026-11-24/html/2026-23939.htm)可用 `6335403` 和 `Triangle Tyre` 检索。输入已停用的 `A-570-016-183` 仅提示核对消息及入境日。另补[卧室木家具](https://www.govinfo.gov/content/pkg/FR-2026-08-12/html/2026-16446.htm)、[圆锥滚子轴承](https://www.govinfo.gov/content/pkg/FR-2026-09-21/html/2026-19262.htm)、[制冷剂 R-134a](https://www.govinfo.gov/content/pkg/FR-2026-06-22/html/2026-12506.htm)与[味精](https://www.govinfo.gov/content/pkg/FR-2026-06-16/html/2026-12101.htm)。味精案仅列中国统一实体条款。
+- GitHub Pages 同步工作流在北京时间 08:17、20:17 以及全量或双反更新时运行 `npm run monitor:cbp`。脚本逐案查 ACE 公开索引、消息头和正文，核对编号、状态、日期、指纹和同日或后续相关消息。仅把核查时间、消息号、版本及结果写入 `public/data/cbp-status.json`。每日 14:47 及部署后由只读工作流检查已发布状态及时间，异常在数据中心和 Actions 摘要显示。时间为计划值。
+- 发现指令停用、公开记录缺失、后续指令、消息变更、网络失败或版本不一致时，暂停该案金额，保留上次成功时间。单纯超时未运行，满 18 小时提醒，满 36 小时暂停。两项为本工具的更新时限，不能用作法定到期日。最新核查失败时不清除已有停用预警。核查恢复并与原依据一致，且 ITA 和公报校验通过后可重新展示。
+- 运行 `npm run check:cbp-sources`（PowerShell 7、Python、Node.js）严格复查 54 案及新增 17 份联邦公报 XML。原始响应在忽略的 `.tools/cbp-*` 目录，离线复核用 `python scripts/review-cbp.py <目录>`。人工核对变更后维护 `scripts/cbp-pins.json` 和规则，用 `--write` 生成公开表，再运行 `npm run monitor:cbp` 和 `npm run check`。自动任务不改写税率或企业关系。
 - 沿用每日两次的 ITA 和联邦公报检查。抓取失败、案件页沿用旧记录、范围指纹变化、关联公告换版或同日多公告冲突时，相关企业表暂停展示。更新后的静态清单记录暂停案号及原因。公告表按审核版本冻结，不自动将新公告的数值用于试算。
 - 手动执行 `npm run check:deposit-sources`，重新下载联邦公报 XML 并比对原文指纹、案号、国家、列名和提取结果。离线复核可执行 `python scripts/review-deposit-tables.py --source-dir <目录>`，原文按文号末五位命名，例如 `22353.xml`。复核新公告和脚注、修正关系、列别与日期后，维护脚本中的固定清单并加 `--write` 重建表，再运行 `npm run check`。
 

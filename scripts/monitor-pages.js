@@ -34,7 +34,7 @@ try {
   if (process.env.DEPLOY_RESULT && process.env.DEPLOY_RESULT !== "success")
     issues.deployment = "触发本次复验的部署结果为 " + process.env.DEPLOY_RESULT;
   const summary = ["## HTS 正式站只读检查", "",
-    full ? "发布后核验 · 数据完整性、税率变化及页面计算回放" : "定时核验 · 14 项状态、工作流及 USITC 第 99 章",
+    full ? "发布后核验 · 数据完整性、税率变化及页面计算回放" : "定时核验 · 14 项状态、CBP 指令、工作流及 USITC 第 99 章",
     "", "线上版本 " + printable(event.release) + " · 清单 " + printable(event.generatedAt),
     "", "| 数据源 | 状态 | 记录数 | 说明 |","|---|---|---:|---|"];
   for (const f of feeds || []) summary.push("| "+f.id+" | "+f.level+" | "+printable(f.count)+

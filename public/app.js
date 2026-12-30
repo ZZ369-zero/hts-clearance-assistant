@@ -1,11 +1,12 @@
-import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-9";
-import { companyRows, tableFor, depositContext, depositStage } from "./deposit-review.js?v=20261231-9";
+import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-11";
+import { cbpSummary } from "./cbp-watch.js?v=20261231-11";
+import { caseAlert, instructionFor, subcaseNumber, companyRows, tableFor, depositContext, depositStage } from "./deposit-review.js?v=20261231-11";
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=1";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, flagNotices, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261230-5";
 import { splitGuide, transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-review-6";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-9";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-11";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -892,7 +893,8 @@ function bindEvents() {
     [...list.children].forEach((item,i)=>{ item.hidden=!selected.has(rows[i]); });
     list.hidden=!selected.size;
     list.scrollTop=0;
-    panel.querySelector(".deposit-group").hidden=!!field.value.trim();
+    const group=panel.querySelector(".deposit-group");
+    if (group) group.hidden=!!field.value.trim();
     panel.querySelector(".deposit-missing").hidden=!!selected.size;
   });
   els.syncToggle.addEventListener("click", () => setSyncExpanded(!state.syncExpanded, { persist: true }));
@@ -1042,6 +1044,7 @@ async function loadSyncStatus(refresh = false) {
         source.reviewIssue = status.issue || (status.days < 0 ? status.reminder : "");
       }
     }
+    await refreshCbpViews(data);
     renderSyncStatus(data);
     renderOfficialReview(review);
     if (data.staticMode && refresh && data.serverTime !== staticRuntime.activeVersion) {
@@ -1064,6 +1067,7 @@ async function refreshSyncSource(source) {
   els.syncAutoStatus.textContent = `自动更新：正在刷新 ${label}`;
   try {
     const data = await api(`/api/sync/refresh?source=${encodeURIComponent(source)}`, { method: "POST" });
+    await refreshCbpViews(data);
     renderSyncStatus(data);
     if (source === "all" || source === "translations") {
       await loadDescriptionTranslations(true);
@@ -1095,6 +1099,8 @@ function renderSyncStatus(data) {
       status === "warning" ? (["检查超时","官方比对失败","沿用旧版","译文待补"].includes(issue) ? issue : "需核对") : "";
     if (group) counts.set(group, (counts.get(group) || 0) + 1);
   }
+  const cbpAlerts=sources.find(s=>s.id==="adcvdOfficial")?.audit?.deposits?.cbp?.alerts?.length;
+  if (cbpAlerts) counts.set("CBP 指令预警",cbpAlerts);
   const summary = Array.from(counts, ([key, count]) => count + " 项" + key).join(" · ");
   els.syncAutoStatus.textContent = data.staticMode
     ? `${freshness?.text || "HTS 待检查"} · ${sources.length} 个来源 · ${summary || "未发现告警"}`
@@ -1160,26 +1166,69 @@ function renderOfficialReview(review) {
 }
 
 let caseRequest = 0;
+// Always revalidate before showing company amounts. An unavailable status
+// snapshot withholds only deposit amounts, without breaking the HTS lookup.
+async function loadCbpStatus() {
+  return fetchStaticFile("cbp-status.json",true).catch(()=>null);
+}
+
+function cbpTime(stamp) {
+  return stamp ? String(stamp).slice(0,16).replace("T"," ")+" UTC" : "尚未核实";
+}
+
+// Recheck visible references on the existing sync poll. Do not re-run
+// the calculator, discard manual values, or replace unrelated product details.
+async function refreshCbpViews(data) {
+  const source=data.sources?.find(s=>s.id==="adcvdOfficial");
+  if (!source) return;
+  const cbp=cbpSummary(await loadCbpStatus());
+  const audit=source.audit || {}, current=audit.deposits?.cbp;
+  const changed=current && (current.attemptedAt!==cbp.attemptedAt || current.passed!==cbp.passed);
+  const deposits=changed ? {cbp} : {...audit.deposits,cbp};
+  source.audit={...audit,deposits,summary:changed ? "CBP 核查状态已变化，请展开案件检索查看可用记录。" :
+    audit.summary || "对华反倾销与反补贴案件"};
+  const version=JSON.stringify(cbp);
+  const previous=state.cbpVersion;
+  state.cbpVersion=version;
+  if (!previous || previous===version) return;
+  if (els.casePanel.open) loadCasePanel();
+  const row=state.selected;
+  const panels=[...els.adMatches.querySelectorAll("[data-cbp-case]")];
+  if (!row || !panels.length) return;
+  const matches=await api("/api/adcvd?hts="+encodeURIComponent(row.htsno)).catch(()=>null);
+  if (state.selected!==row || state.cbpVersion!==version) return;
+  for (const panel of panels) {
+    const id=panel.dataset.cbpCase;
+    const review=matches?.value?.find(item=>item.deposit?.id===id)?.deposit;
+    const alert=cbp.alerts.find(item=>item.id===id && item.blocked);
+    const next=alert ? {id,paused:alert.reason,watch:alert} : review || {id,paused:"案件依据已变化或读取失败"};
+    panel.innerHTML=renderDepositReview(next,"",true);
+  }
+}
+
 async function loadCasePanel() {
   const seq = ++caseRequest;
   state.caseRows = null;
   els.caseResults.innerHTML = "";
   els.caseCount.textContent = "正在比对 ITA 案件、基础库与 HTS 索引…";
   try {
-    const [local,ita,index] = await Promise.all(["adcvd","ita-cases","hts-search-index"]
-      .map(name=>loadStaticData(name+".json")));
+    const [local,ita,index,cbpStatus] = await Promise.all([
+      ...["adcvd","ita-cases","hts-search-index"].map(name=>loadStaticData(name+".json")),loadCbpStatus()]);
     if (seq !== caseRequest) return;
-    const rows=buildCaseIndex(local,ita,index.value);
+    const rows=buildCaseIndex(local,{...ita,cbpStatus},index.value);
+    const report=cbpSummary(cbpStatus);
     state.caseDate = String(ita.checkedAt || "").slice(0,10);
     state.caseNote = ita.discoveryError ? "联邦公报抓取失败，当前沿用旧记录。" : "";
     state.caseRows = rows;
     const reviewed = rows.filter(r=>tableFor(r.deposit));
     const named = reviewed.reduce((n,r)=>n+companyRows(r.deposit).length,0);
-    const paused = rows.filter(r=>r.deposit?.paused && !r.deposit.held).length;
-    const held = rows.filter(r=>r.deposit?.held).length;
-    state.depositCount = reviewed.length + " 案有公告表，共 " + named + " 条企业或产销组合记录" +
+    const paused = rows.filter(r=>r.deposit?.paused).length;
+    const stopped = rows.filter(r=>r.deposit?.stopped).length;
+    state.depositCount = reviewed.length + " 案有保证金表，共 " + named + " 条企业或产销组合记录" +
       (paused ? "，另有 " + paused + " 案暂停展示比例" : "") +
-      (held ? "，" + held + " 案待核执行依据" : "");
+      (stopped ? "，" + stopped + " 案停止暂停清算" : "") +
+      "。CBP 指令 " + report.passed + "/" + report.total + " 通过，检查时间 " + cbpTime(report.attemptedAt) +
+      (report.alerts.length ? "，" + report.alerts.length + " 案预警" : "");
     renderCasePanel();
   } catch {
     if (seq===caseRequest) els.caseCount.textContent = "案件索引读取失败，请收起后重新打开。";
@@ -1201,11 +1250,11 @@ function renderCasePanel() {
   const matches=filterCaseIndex(state.caseRows,els.caseSearch.value,company);
   els.caseCount.textContent = state.caseNote + "快照 " + state.caseDate + " · " + matches.length + " / " +
     state.caseRows.length + " 个候选案号（含旧号线索）。" + state.depositCount +
-    "。企业检索仅覆盖已整理的公告，查不到不能认定免税。";
+    "。企业检索仅覆盖已整理的公告和指令，查不到不能认定免税。";
   const line=(label,codes,style="")=>codes.length ? '<p class="'+style+'">'+label+' · '+escapeHtml(codes.join("、"))+'</p>' : "";
   const link=(url,text)=>'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(url)+'">'+escapeHtml(text)+' ↗</a>';
   const show = (r)=>'<article><h4>'+escapeHtml(r.id+" · "+(r.id[0]==="A"?"反倾销":"反补贴")+" · "+r.subject)+'</h4>'+
-    (r.deposit ? renderDepositReview(r.deposit,company) : "")+
+    (r.deposit ? renderDepositReview(r.deposit,company,false,els.caseSearch.value.trim()) : "")+
     '<p>'+link(r.official,"ITA 案件")+cbpSearch()+(r.scopeUrl?link(r.scopeUrl,r.stage+"原文"):"")+
     (r.reference?link(r.reference.url,r.reference.date+" 案号关联公告"):"")+'</p>'+
     (r.retained || r.missingPage ? '<p class="case-review">未取得最新案件页，请复核</p>' : "")+
@@ -1289,9 +1338,22 @@ function renderAuditDetails(audit) {
     group(label,(audit.scopeRows || []).filter(x=>x.type===type),r=>
       `<p>${caseLink(r.id)} · ${escapeHtml(formatStaticHtsDigits(r.code))}${r.retained ? " · 沿用旧记录" : ""}</p>`);
   }
+  const cbp=audit.deposits?.cbp;
+  if (cbp) {
+    const issue=cbp.alerts.length>0;
+    sections.push('<div class="cbp-health'+(issue ? ' cbp-warning' : '')+'"><b>CBP 公开指令　'+
+      cbp.passed+'/'+cbp.total+' 通过</b><br>检查时间 '+escapeHtml(cbpTime(cbp.attemptedAt))+
+      (issue ? '<br>预警 '+cbp.alerts.length+' 案，暂停展示比例 '+cbp.blocked+' 案' : '')+
+      '<br>每天计划核查两次，保证金率须人工确认。'+cbpSearch()+'</div>');
+    group("CBP 指令预警",cbp.alerts,r=>
+      '<p>'+caseLink(r.id)+' · 消息 '+escapeHtml(r.message)+' · '+escapeHtml(r.reason)+
+      '<br>上次通过 '+escapeHtml(cbpTime(r.verifiedAt))+'　'+cbpSearch()+'</p>');
+  }
+  group("CBP 指令 · 停止暂停清算",audit.deposits?.stopped || [],r=>
+    '<p>' + caseLink(r.id) + ' · CBP ' + escapeHtml(r.message) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
   group("企业保证金公告 · 执行依据待核",audit.deposits?.pending || [],r=>
     '<p>' + caseLink(r.id) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
-  group("企业保证金公告 · 暂停引用",audit.deposits?.paused || [],r=>
+  group("企业保证金公告 · 暂停引用",(audit.deposits?.paused || []).filter(r=>!cbp?.alerts.some(a=>a.id===r.id && a.blocked)),r=>
     '<p>' + caseLink(r.id) + ' · ' + escapeHtml(r.reason) + '　' + cbpSearch() + '</p>');
   group("历史案件 · 不用于税号匹配",(audit.withoutHts || []).filter(r=>r.disposition),r=>{
     const d = r.disposition;
@@ -3378,28 +3440,45 @@ function classificationRowKey(row) {
   return `${normalizeStaticHtsDigits(row?.htsno)}|${String(row?.description || "").trim().toLowerCase()}`;
 }
 
-function renderDepositReview(review, company = "", productView = false) {
-  const table = tableFor(review);
+function renderDepositReview(review, company = "", productView = false, query = "") {
+  const alert = caseAlert(review,query,company);
+  if (alert || review.paused) return '<div class="deposit-review cbp-warning"><b>保证金率暂停展示</b><br>' +
+    escapeHtml(alert || review.paused) + (review.watch ? '<br>原消息 '+escapeHtml(review.watch.message)+
+    ' · 上次通过 '+escapeHtml(cbpTime(review.watch.verifiedAt)) : '') + '　' + cbpSearch() + '</div>';
+  const table = tableFor(review), cbp = instructionFor(review);
+  const subcase = subcaseNumber(query);
+  const expanded = !!(company || subcase || cbp?.number===query);
+  const evidence = cbp ? '<div class="deposit-instruction"><a target="_blank" rel="noopener noreferrer" ' +
+    'href="https://trade.cbp.dhs.gov/ace/adcvd/service-messages/messages/public/getMsgBody/' + cbp.imn +
+    '">CBP ' + cbp.number + ' 原文 ↗</a> · ' + (cbp.stopped ? "停止暂停清算" : cbp.superseded ? "修正前指令" : "保证金指令") +
+    '<div>发布 ' + cbp.sent + '　指令标注生效日 ' + cbp.effective + '</div>' +
+    '<div>上次通过 ' + escapeHtml(cbpTime(review.watch?.verifiedAt)) + '　' + cbpSearch() + '</div>' +
+    (review.watch?.reason ? '<b class="deposit-caution">' + escapeHtml(review.watch.reason) + '</b>' : "") + '</div>' : "";
+  if (cbp?.stopped) return '<div class="deposit-review">' + evidence +
+    '<p class="deposit-caution">' + depositContext(review.id) + '</p></div>';
   if (!table) return '<small class="adcvd-scope case-review">' +
-    escapeHtml(review.paused || "公告版本待核") + '，暂停展示保证金率。' +
-    (review.held && /^\d{4}-\d\d-\d\d$/.test(review.date) && /^\d{4}-\d+$/.test(review.number)
-      ? '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-' +
-        review.date + '/html/' + review.number + '.htm">查看原文 ↗</a>　' : '') + cbpSearch() + '</small>';
+    escapeHtml(review.paused || "公告版本待核") + '，暂停展示保证金率。' + cbpSearch() + '</small>';
   const ad = review.id.startsWith("A-");
   const stage = depositStage(table,ad);
   const perKg = table.rows[0].usdPerKg != null;
   const order = table.followUp && table.stage==="final" ? (ad ? "反倾销令" : "反补贴令") : "";
   const link = (doc,label) => '<a target="_blank" rel="noopener noreferrer" href="https://www.govinfo.gov/content/pkg/FR-' +
     doc.date + '/html/' + doc.number + '.htm">' + doc.date + ' ' + label + ' ↗</a>';
-  const named = companyRows(review,company);
-  const candidates = named.length ? named.length + (perKg ? " 条出口商记录" : ad ? " 组产销关系" : " 条企业记录") : "仅有中国统一实体率";
+  const named = companyRows(review,company,subcase);
+  const candidates = named.length ? named.length + (perKg ? " 条出口商记录" :
+    ad && named.every(row=>row.producer && row.exporter) ? " 组产销关系" : " 条企业记录") :
+    (ad ? "中国统一实体条款" : "其他企业条款");
   const line = row => {
-    const who = row.group ? '<strong>' + (ad ? "中国统一实体" : "其他企业") + ' · ' + row.group + '</strong>'
-      : perKg ? '<div>出口商　' + escapeHtml(row.exporter) + '</div>'
-      : ad ? '<div>生产商　' + escapeHtml(row.producer) + '</div><div>出口商　' + escapeHtml(row.exporter) + '</div>'
-      : '<div>列名企业　' + escapeHtml(row.company) + '</div>';
-    const value = perKg ? '公告保证金 ' + row.usdPerKg + ' 美元/公斤' : '公告保证金率 ' + row.percent + '%';
-    return '<li>' + who + '<div class="deposit-values"><b>' + value + '</b>' +
+    const who = row.group ? '<strong>' + (ad ? "中国统一实体" : "其他企业") + ' · ' + escapeHtml(row.group) + '</strong>' :
+      [["producer","生产商"],["exporter","出口商"],["company","列名企业"]].map(([key,label])=>
+        row[key] ? '<div>' + label + '　' + escapeHtml(row[key]) + '</div>' : "").join("");
+    const identifier = row.caseId ? '<div class="deposit-subcase">' +
+      (row.caseId.endsWith("-000") ? (ad ? "中国统一实体号 " : "其他企业号 ") : "CBP 子案号 ") +
+      row.caseId + '</div>' + (row.retired ? '<small>原号 ' + row.retired + ' 已停用</small>' : "") :
+      '<small>仅公告列名，CBP 子案号待核</small>';
+    const value = (table.fromInstruction ? 'CBP 指令' : '公告') + (perKg ?
+      '保证金 ' + row.usdPerKg + ' 美元/公斤' : '保证金率 ' + row.percent + '%');
+    return '<li>' + who + identifier + '<div class="deposit-values"><b>' + value + '</b>' +
       (row.margin ? '<span>倾销幅度 ' + row.margin + '%</span>' : '') + '</div>' +
       (row.appendix ? '<small>' + (row.appendix==="II" ? '附录 II · 未单独审查，获单独率' :
         '附录 III · 归入中国统一实体') + '</small>' : '') +
@@ -3408,28 +3487,29 @@ function renderDepositReview(review, company = "", productView = false) {
       (row.adverse ? '<small>公告标注采用不利推定。</small>' : '') + '</li>';
   };
   const group = table.rows.find(row=>row.group);
-  const broad = !company && group ? '<details class="deposit-group"><summary>' +
+  const broad = !company && group && (!subcase || subcase===group.caseId)
+    ? '<details class="deposit-group"' + (subcase ? " open" : "") + '><summary>' +
     (ad ? "中国统一实体" : "其他企业") + '条款 · 须单独核对</summary><p>未找到企业不能直接套用该比例。</p><ul>' +
     line(group) + '</ul></details>' : '';
   const filter = productView && named.length ? '<label class="deposit-filter">筛选本案企业' +
-    '<input type="search" placeholder="输入生产商或出口商英文名" autocomplete="off" data-deposit-filter="' +
+    '<input type="search" placeholder="输入企业英文名或完整子案号" autocomplete="off" data-deposit-filter="' +
     review.id + '" data-notice="' + review.number + '"></label>' +
     '<p role="status" class="deposit-missing" hidden>本表未找到列名企业。请核对英文名及 CBP 指令，不能据此判断免税或直接套用其他企业率。</p>' : "";
-  const list = named.length ? '<ul class="deposit-companies" tabindex="0" aria-label="公告企业记录">' +
+  const list = named.length ? '<ul class="deposit-companies" tabindex="0" aria-label="保证金企业记录">' +
     named.map(line).join("") + '</ul>' : "";
   const stale = Date.now() - Date.parse(review.through + "T23:59:59Z") > 2 * 86400000;
-  return '<details class="deposit-review"' + (company ? " open" : "") + '><summary>保证金公告 · ' + stage +
+  return '<details class="deposit-review"' + (expanded ? " open" : "") + '><summary>保证金公告 · ' + stage +
     (table.amendment ? "及修正" : order ? "及" + order : "") + ' · ' + candidates + '</summary>' +
     '<p>公告检索截至 ' + escapeHtml(review.through) + (stale ? '，快照较旧' : '') + '。仅供查证，未自动计税。</p>' +
-    (company ? list : "") +
+    evidence + '<p>' + depositContext(review.id) + '</p>' +
+    (expanded ? list : "") +
     '<p>' + link(table.source,stage) + (table.amendment ? '　' + link(table.amendment,"修正初裁") : "") +
     (table.followUp ? "　" + link(table.followUp,order || "后续公告") : "") +
-    (productView ? "　" + cbpSearch() : "") + '</p>' +
-    '<p>' + depositContext(review.id) + '</p><p class="deposit-caution">' +
+    '</p><p class="deposit-caution">' +
     (perKg ? '请按计费重量试算，勿将每公斤金额填入百分比。' :
       ad ? '请同时核对生产商与出口商，勿将倾销幅度当作保证金率。' : '请核对列名主体及关联企业。') +
     '实际适用以商品范围、入境日及 CBP 指令为准。</p>' +
-    filter + (company ? "" : list) + broad + '</details>';
+    filter + (expanded ? "" : list) + broad + '</details>';
 }
 
 function renderAdCvdRestrictionItem(match) {
@@ -3481,7 +3561,8 @@ function renderAdCvdRestrictionItem(match) {
       ${!match.itaCheckedAt && !isCanvas && !match.notice ? `<small class="adcvd-scope">
         本地整理表 · ${match.matchLength === 10 ? "十位税号" : Number(match.matchLength || match.htsDigits?.length) + " 位前缀"} · ${(match.caseNumbers || []).map(caseLink).join(" / ")} · 需复核现行范围
       </small>` : ""}
-      ${!exclusion && match.deposit && match.deposit.id === cases ? renderDepositReview(match.deposit,"",true) :
+      ${!exclusion && match.deposit && match.deposit.id === cases ?
+        '<div class="cbp-case" data-cbp-case="'+escapeHtml(cases)+'">'+renderDepositReview(match.deposit,"",true)+'</div>' :
         !exclusion && !isCanvas ? '<small class="adcvd-scope">企业保证金率待核　' + cbpSearch() + '</small>' : ""}
       ${isCanvas ? `<small class="adcvd-scope">
         ${escapeHtml(match.reason)} 仅凭税号不能判定征税，估算未自动计入反倾销税。
@@ -4659,7 +4740,7 @@ function findStaticCottonPrefixMatch(normalized, rows) {
 }
 
 async function staticAdCvd(hts) {
-  const [data, ita] = await Promise.all([loadStaticData("adcvd.json"), loadStaticData("ita-cases.json").catch(() => null)]);
+  const [data, ita, cbpStatus] = await Promise.all([loadStaticData("adcvd.json"), loadStaticData("ita-cases.json").catch(() => null), loadCbpStatus()]);
   const normalized = normalizeStaticHtsDigits(hts);
   const local = withAdCvdScopeUpdates(data.entries || [])
     .map((entry) => {
@@ -4678,7 +4759,7 @@ async function staticAdCvd(hts) {
     .filter(Boolean)
     .sort((a, b) => b.matchLength - a.matchLength || String(a.productZh || "").localeCompare(String(b.productZh || ""), "zh-CN"))
     .slice(0, normalized.length === 10 ? undefined : 10);
-  const matches = addItaCases(normalized, local, ita);
+  const matches = addItaCases(normalized, local, ita && {...ita,cbpStatus});
 
   return {
     hts,

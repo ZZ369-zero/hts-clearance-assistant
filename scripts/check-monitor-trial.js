@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chapterIssues, intervals } from "./monitor-health.js";
+import { instructions } from "../public/cbp-instructions.js";
 import { checkPublished, checkDeadlines, changes, rates, verifySnapshot } from "./monitor-snapshot.js";
 import { cycle, duration, period, due } from "./monitor-cycle.js";
 import { dueScopes } from "./due-sources.js";
@@ -105,7 +106,18 @@ for (const [stamp,label] of [["2027-01-03T05:00:00Z","距截止 6 天"],["2027-0
   assert.ok(result.reminder.includes(label));
 }
 const reviewData = record(start);
-const daily = file=>checkPublished({io:{chapter:async()=>chapter.value,file},manifest:m,now:start,deep:false});
+assert.match(schedule,/npm run monitor:cbp/);
+assert.ok(schedule.indexOf("npm run monitor:cbp")<schedule.indexOf("name: Export static data"));
+const verifiedAt=m.generatedAt.replace(/\.\d{3}Z$/,"Z");
+const healthy={attemptedAt:verifiedAt,cases:Object.fromEntries(Object.entries(instructions).map(
+  ([id,v])=>[id,{message:v.number,revision:v.revision,verifiedAt,status:"ok"}]))};
+const dailyManifest=structuredClone(m);
+dailyManifest.integrity.adcvdOfficial.deposits.cbp={attemptedAt:verifiedAt};
+const daily = (file,watch=healthy)=>checkPublished({io:{chapter:async()=>chapter.value,
+  file:async name=>name==="cbp-status"? watch : file(name)},manifest:dailyManifest,now:start,deep:false});
+const inactive=structuredClone(healthy);
+inactive.cases["A-570-016"].status="inactive";
+assert.match((await daily(read,inactive)).problems.cbp,/A-570-016.*停用/);
 const success=await daily(async n=>n==="source-review"?reviewData:read(n));
 assert.deepEqual(success.problems,{});
 const broken=await daily(async n=>{ if(n==="source-review") throw Error("offline"); return read(n); });

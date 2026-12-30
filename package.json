@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "monitor:cbp": "pwsh -NoProfile -File scripts/check-cbp.ps1 -Monitor",
+    "check:cbp-sources": "pwsh -NoProfile -File scripts/check-cbp.ps1",
     "start": "node server.js",
     "start:lan": "set HOST=0.0.0.0&& node server.js",
     "export:static": "node scripts/export-static-data.js --scope all",
@@ -29,7 +31,7 @@
     "monitor:hts": "node scripts/hts-watchdog.js",
     "monitor:trial": "node scripts/monitor-trial.js",
     "check:deposit-sources": "python scripts/review-deposit-tables.py",
-    "check:sync": "python scripts/check-ita-discovery.py && node scripts/check-review-evidence.js && node scripts/check-sync-failure.js && node scripts/check-hts-watchdog.js && node scripts/check-monitor-trial.js",
+    "check:sync": "python scripts/check-ita-discovery.py && python scripts/check-cbp-evidence.py && node scripts/check-review-evidence.js && node scripts/check-sync-failure.js && node scripts/check-hts-watchdog.js && node scripts/check-monitor-trial.js",
     "check": "npm run check:sync && npm run check:translation-pipeline && npm run check:descriptions && npm run check:search-catalog && npm run check:search-ranking && npm run check:certifications && npm run check:hts-statistical-notes && npm run check:policy-sentinel && npm run check:ustr-exclusions"
   },
   "engines": {

@@ -72,6 +72,10 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
       }
       if (fixture.httpError) return {ok:false,status:fixture.httpError};
       const snapshot = JSON.parse(readFileSync(new URL(`../public/data/${file}`, import.meta.url), "utf8"));
+      if (file==="cbp-status.json" && fixture.cbpIssue) {
+        if (fixture.cbpIssue==="offline") return {ok:false,status:503};
+        Object.assign(snapshot.cases["C-570-915"],{status:fixture.cbpIssue,related:"1234567"});
+      }
       if (fixture.hideCode && file.startsWith("chapters/")) {
         snapshot.value = snapshot.value.filter(r=>r.htsno?.replaceAll(".","")!==fixture.hideCode);
       }
@@ -632,6 +636,22 @@ depositsPage.showSearchPrompt();
 assert.equal(amounts.cvdRate.value,"0");
 console.log("Company filter, AD / CVD cash deposit breakdown, negative input and clearing verified.");
 
+const issuePage=await openPage();
+const issueFields=issuePage.page.els;
+issueFields.companySearch.value="";
+for (const [status,message] of [["inactive",/标为停用/],["newer",/1234567/],["offline",/未能完整核实/]]) {
+  issuePage.fixture.cbpIssue=status;
+  issueFields.caseSearch.value="C-570-915-004";
+  await issuePage.page.loadCasePanel();
+  assert.match(issueFields.caseResults.innerHTML,message);
+  assert.doesNotMatch(issueFields.caseResults.innerHTML,/76\.07%/);
+  assert.match(issueFields.caseResults.innerHTML,/暂停展示/);
+}
+issuePage.fixture.cbpIssue="";
+issueFields.caseSearch.value="A-570-016-183";
+await issuePage.page.loadCasePanel();
+assert.match(issueFields.caseResults.innerHTML,/已停用/);
+assert.doesNotMatch(issueFields.caseResults.innerHTML,/76\.46%/);
 const weightPage=(await openPage()).page;
 const fields=weightPage.els;
 fields.companySearch.value="Ningxia Huahui";
@@ -645,7 +665,29 @@ if (carbon && !carbon.paused) {
 fields.companySearch.value="";
 fields.caseSearch.value="C-570-915";
 weightPage.renderCasePanel();
-assert.doesNotMatch(fields.caseResults.innerHTML,/76\.07%/);
+const accessible=id=>weightPage.state.caseRows.some(r=>r.id===id && r.deposit && !r.deposit.paused);
+if (accessible("C-570-915")) {
+  for (const query of ["C-570-915-004","6335406"]) {
+    fields.caseSearch.value=query;
+    weightPage.renderCasePanel();
+    assert.match(fields.caseResults.innerHTML,/CBP 6335406 原文/);
+    assert.match(fields.caseResults.innerHTML,/CBP 指令保证金率 76\.07%/);
+    assert.match(fields.caseResults.innerHTML,/C-570-915-004/);
+    assert.doesNotMatch(fields.caseResults.innerHTML,/undefined/);
+  }
+} else assert.doesNotMatch(fields.caseResults.innerHTML,/76\.07%/);
+if (accessible("C-570-229")) {
+  fields.caseSearch.value="C-570-229-002";
+  weightPage.renderCasePanel();
+  assert.match(fields.caseResults.innerHTML,/Shougang Jingtang/);
+  assert.doesNotMatch(fields.caseResults.innerHTML,/Shougang Holding|C-570-229-000/);
+}
+if (accessible("C-570-221")) {
+  fields.caseSearch.value="C-570-221";
+  weightPage.renderCasePanel();
+  assert.match(fields.caseResults.innerHTML,/6331401.*停止暂停清算/);
+  assert.doesNotMatch(fields.caseResults.innerHTML,/103\.49%/);
+}
 await selectHts(weightPage,"3802100010");
 const totalWeightTest=()=>Number(fields.totalDuty.textContent.replace(/[$,]/g,""));
 const beforeKg=totalWeightTest();

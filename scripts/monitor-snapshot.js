@@ -7,6 +7,7 @@ import { chapterIssues, intervals } from "./monitor-health.js";
 import { chapter99Period, reviewUstrPeriod } from "../public/ustr-301-exclusion-engine.js";
 import { flagReviewIssue } from "../public/flag-evidence.js";
 import { transferEvidence } from "../public/hts-transfers.js";
+import { cbpSummary } from "../public/cbp-watch.js";
 import { inspectSources } from "./source-integrity.js";
 
 export function prepareRuntime(runtime) {
@@ -23,7 +24,7 @@ export function prepareRuntime(runtime) {
 const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
-  "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","epa-flags","fda-flags",
+  "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","cbp-status","epa-flags","fda-flags",
   "translations","source-review","chapters/30","chapters/38","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
 
 export { files as replayFiles };
@@ -52,6 +53,11 @@ export function changes(before, after) {
   return differences;
 }
 
+function cbpIssue(report) {
+  return "CBP 指令预警 " + report.alerts.length + " 案 · " +
+    report.alerts.slice(0,5).map(item=>item.id+" "+item.reason).join("、");
+}
+
 export function verifySnapshot(m, read, now) {
   const checks = inspectSources(m,now,read);
   const problems = [];
@@ -77,7 +83,11 @@ export function verifySnapshot(m, read, now) {
   if (!ita.cases.length || ita.cases.length + (ita.withoutHts?.length || 0) !== ita.candidateCount ||
       [...ita.cases,...(ita.withoutHts || [])].some(c=>c.retained)) problems.push("ITA 案件抓取不完整或有旧记录");
   if (ita.discoveryError) problems.push("联邦公报双反新案发现失败");
-  const paused = checks.adcvdOfficial.deposits?.paused;
+  const report=checks.adcvdOfficial.deposits.cbp;
+  if (report.alerts.length) problems.push(cbpIssue(report));
+  if (report.attemptedAt!==m.integrity?.adcvdOfficial?.deposits?.cbp?.attemptedAt)
+    problems.push("CBP 核查时间与发布清单不一致");
+  const paused = checks.adcvdOfficial.deposits?.paused.filter(r=>!report.alerts.some(a=>a.id===r.id && a.blocked));
   if (paused?.length) problems.push("企业保证金表暂停引用 " + paused.map(item=>item.id).join("、"));
   if (checks.adcvdOfficial.scopeRows?.some(row=>row.type==="review"))
     problems.push("ITA 双反书面范围变化待核");
@@ -134,6 +144,12 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
   } catch (e) { problems.chapterProbe = e.message; }
   let reminder;
   if (!deep) {
+    try {
+      const report=cbpSummary(await io.file("cbp-status"),now);
+      if (report.alerts.length) problems.cbp=cbpIssue(report);
+      if (report.attemptedAt!==manifest.integrity?.adcvdOfficial?.deposits?.cbp?.attemptedAt)
+        problems.cbpVersion="CBP 核查时间与发布清单不一致";
+    } catch (e) { problems.cbpProbe="CBP 状态读取失败 "+e.message; }
     try {
       const review = await io.file("source-review");
       const status = checkDeadlines(review,read("chapter99"),now);

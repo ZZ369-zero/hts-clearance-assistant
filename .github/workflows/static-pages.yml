@@ -113,11 +113,19 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Export scope: $scope"
 
+      - name: Check public CBP instructions before the AD/CVD export
+        if: steps.scope.outputs.scope == 'all' || contains(steps.scope.outputs.scope, 'adcvd')
+        run: |
+          npm run monitor:cbp || {
+            echo "::warning::CBP collection failed. Marking instructions unverified."
+            python scripts/monitor-cbp.py --failed
+          }
+
       - name: Export static data
         run: |
           node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}" || {
             echo "::warning::Static export failed. Restoring the checked-out data before one retry."
-            git restore --source=HEAD --worktree -- public/data
+            git restore --source=HEAD --worktree -- public/data ':(exclude)public/data/cbp-status.json'
             sleep 15
             node scripts/export-static-data.js --scope "${{ steps.scope.outputs.scope }}"
           }
