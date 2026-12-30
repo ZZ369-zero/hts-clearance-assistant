@@ -24,7 +24,9 @@ const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
   "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","epa-flags","fda-flags",
-  "translations","source-review","chapters/30","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
+  "translations","source-review","chapters/30","chapters/38","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
+
+export { files as replayFiles };
 
 // Keep duplicate headings and all duty columns. Do not silently adopt a changed baseline.
 export function rates(read) {

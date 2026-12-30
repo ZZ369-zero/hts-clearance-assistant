@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { replayFiles } from "./monitor-snapshot.js";
 import { easternDay, mpfSchedule, formalMpfAmount } from "../public/fee-schedule.js";
 import { matchCertificationRules } from "../public/certification-rule-engine.js";
 import { combinedRate, pieceRule, updateViewed } from "../public/product-view.js";
@@ -11,6 +12,7 @@ import { sourceHealth } from "../public/source-health.js";
 // static API lookup, rendering, and calculator logic remain the production code.
 const appUrl = new URL("../public/app.js", import.meta.url);
 const importModules = [];
+const requestedChapters = new Set();
 let appSource = readFileSync(appUrl, "utf8");
 for (const match of appSource.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";/gm)) {
   const index = importModules.length;
@@ -62,6 +64,7 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
     async fetch(url, options = {}) {
       const file = new URL(url).pathname.split("/data/")[1];
       assert.ok(file && !file.includes(".."), `unexpected fetch: ${url}`);
+      if (file.startsWith("chapters/")) requestedChapters.add(file.replace(/\.json$/, ""));
       fetches.push({ file, cache: options.cache });
       if (fixture.networkError) {
         fixture.networkError=false;
@@ -666,3 +669,7 @@ assert.equal(fields.adWeightKg.value,"0");
 assert.equal(fields.adBasis.value,"percent");
 assert.equal(fields.adCvdRate.value,"0");
 console.log("Verified exporter-specific USD/kg, missing/negative weight, CVD independence and unit reset.");
+
+// A full checkout contains chapters that the isolated Pages replay cannot read.
+assert.deepEqual([...requestedChapters].filter(name=>!replayFiles.includes(name)),[],
+  "Add new UI test chapters to the deployment replay download list");
