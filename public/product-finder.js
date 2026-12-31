@@ -115,6 +115,100 @@ family("平板电脑","平板电脑|tablet computer|tablet pc","847130","按便�
 family("固态硬盘","固态硬盘|固态存储器|solid state drive|ssd","852351 847170","按固态非易失性存储器试查。核对接口、结构及是否为完整的存储单元。");
 
 family("橡胶瑜伽垫","橡胶瑜伽垫|rubber yoga mat","401691","仅按硫化橡胶铺地垫试查。需复核是否为运动专用器材及泡沫材料构成。");
+
+// Commercial names from the first live comparison. Give each candidate
+// an explicit distinguishing feature instead of displaying repeated “Other”.
+function variants(label,names,hint,choices,options={}) {
+  const codes=choices.map(([code])=>code);
+  family(label,names,codes.join(" "),hint,{...options,choices});
+}
+variants("棉制床单","棉床单|全棉床单|棉质床单|纯棉床单|cotton bed sheet|cotton bedsheet|cotton sheet",
+  "暂按未起绒、无特殊装饰的棉制床单。需确认织法、印花、起绒及是否带刺绣等装饰。",[
+  ["6302319020","非针织 · 非印花"],
+  ["6302219020","非针织 · 印花",/^(?!.*(?:非印花|未印花|not printed|针织|knitted)).*(?:印花|printed)/],
+  ["6302100008","针织或钩编",/^(?!.*(?:非针织|not knitted)).*(?:针织|钩编|knitted|crocheted)/]
+]);
+variants("陶瓷杯","陶瓷杯|陶瓷马克杯|瓷马克杯|马克杯|ceramic mug|porcelain mug|stoneware mug",
+  "先按马克杯杯型试查。核实胎体是否为瓷、杯型和餐饮用途，普通茶杯另查。",[
+  ["6912004400","非瓷质陶制马克杯"],
+  ["6911104500","瓷制马克杯",/porcelain|白瓷|^瓷马克杯/]
+]);
+variants("玻璃饮用杯","玻璃杯|玻璃水杯|玻璃饮用杯|drinking glass|drinking glasses|glass tumbler",
+  "暂按普通无柄杯。请确认是否有高脚、是否为水晶或刻花、是否压制钢化及每件单价。",[
+  ["7013372090","每件超过 0.30 至 3 美元 · 其他"],
+  ["7013371001","每件不超过 0.30 美元"],
+  ["7013375090","每件超过 3 至 5 美元 · 其他"],
+  ["7013376090","每件超过 5 美元 · 其他"],
+  ["7013370500","压制并钢化",/压制钢化|pressed and toughened/]
+]);
+family("建筑用门锁","门锁|房门锁|入户门锁|door lock|door lockset","8301406030",
+  "按建筑用贱金属门锁试查，车门锁、家具锁和单独锁具零件另查。",{alone:true});
+variants("手动扳手","扳手|手动扳手|开口扳手|活动扳手|活扳手|wrench|spanner|adjustable wrench|open end wrench|combination wrench",
+  "按手动扳手试查，先确认是否可调。电动、气动工具及单独套筒另查。",[
+  ["8204110030","不可调 · 开口、梅花或两用扳手"],
+  ["8204120000","可调式",/活动|活扳手|adjustable/],
+  ["8204110060","不可调 · 其他"]
+],{alone:true});
+variants("皮革外表面手提包","真皮手提包|皮革手提包|leather handbag",
+  "请核对外表面、是否属于手提包以及单件价格。高尔夫球袋和旅行袋另查。",[
+  ["4202219000","其他皮革 · 每件超过 20 美元"],
+  ["4202216000","其他皮革 · 每件不超过 20 美元"],
+  ["4202213000","爬行动物皮革",/reptile|蛇皮|鳄鱼皮/]
+]);
+family("智能手表","智能手表|smart watch|smartwatch","8517620090",
+  "仅按以接收、转换和传输数据为主要功能的设备试查。需确认独立通话能力、配对方式及主要功能。仅用于计时的手表应另查第 91 章。");
+family("数码相机","数码相机|digital camera|digital still camera","8525894000",
+  "按普通数码静态照相机试查。确认有无特殊高速、耐辐射或夜视功能。",{alone:true});
+variants("激光打印机","激光打印机|laser printer",
+  "暂按可连接电脑或网络的单功能打印机。需确认每分钟打印速度。复印或扫描一体机另查。",[
+  ["8443321020","每分钟不超过 20 页"],
+  ["8443321010","每分钟超过 20 页"]
+],{alone:true});
+family("电动剃须刀","电动剃须刀|电动刮胡刀|electric shaver|electric razor","851010","按带自备电动机的剃须刀整机试查，手动剃刀或替换刀头另查。");
+family("不锈钢锅具","不锈钢锅|不锈钢平底锅|stainless steel pot|stainless steel pan","7323930045 7323930035","首项按可在炉灶上使用的非电热炊具试查，仅适合烘烤的器皿另列。");
+variants("铝制平底锅","铝制平底锅|铝平底锅|aluminum frying pan|aluminium frying pan",
+  "按炉灶用炊具试查。请区分铸造与非铸造，核对搪瓷、釉面和内侧不粘涂层。",[
+  ["7615107155","非铸造 · 无上述涂层"],
+  ["7615105040","铸造 · 无上述涂层"],
+  ["7615103025","非铸造 · 有上述涂层"],
+  ["7615102025","铸造 · 有上述涂层"]
+],{alone:true});
+variants("电信网线","网线|以太网线|网络跳线|ethernet cable|lan cable",
+  "首项按两端带接头、额定电压不超过 1,000 V 的电信导体试查。光纤线、同轴电缆另查。",[
+  ["8544422000","带接头 · 电信用"],
+  ["8544491000","不带接头 · 不超过 80 V",/不带接头|无接头|without connector/]
+]);
+variants("手持电钻","电钻|手电钻|手持电钻|充电电钻|electric drill|cordless drill|electric hand drill",
+  "按带自备电动机的手持工具检索。核实供电方式、旋转或冲击功能及夹头尺寸。",[
+  ["8467210010","旋转式 · 电池供电"],
+  ["8467210030","其他旋转式 · 夹头容量小于 12.7 毫米"],
+  ["8467210050","其他旋转式 · 其他"],
+  ["8467210070","包括冲击钻的其他钻机",/冲击|hammer/]
+]);
+
+variants("办公桌","办公桌|写字台|办公台|office desk|writing desk",
+  "按办公室用整件家具试查。确认主要材质、木种和是否为曲木家具，桌面收纳用品另查。",[
+  ["9403308090","其他木制办公家具"],
+  ["9403100040","金属制 · 非文件柜",/钢制|金属|metal|steel/]
+]);
+variants("木框架座椅","木椅|木制椅子|实木椅|木质椅子|软垫木椅|wooden chair|wood chair|upholstered wooden chair",
+  "按家用成人座椅试查。核实框架、是否软垫以及有无特殊结构，儿童座椅另查。",[
+  ["9401696011","非软垫 · 其他家用"],
+  ["9401616011","软垫 · 其他家用",/软垫|upholstered/]
+],{alone:true});
+variants("家用台灯","台灯|床头灯|桌灯|led台灯|desk lamp|table lamp|bedside lamp|led desk lamp",
+  "暂按家用灯具检索，需核实主要材质和设计上是否仅使用 LED 光源。黄铜及非家用灯具另查。",[
+  ["9405296010","其他贱金属制 · 非 LED 专用"],
+  ["9405216010","其他贱金属制 · LED 专用",/led/],
+  ["9405218010","其他材质 · LED 专用"],
+  ["9405298010","其他材质 · 非 LED 专用"]
+],{alone:true});
+variants("旅行箱","拉杆箱|行李箱|旅行箱|滚轮行李箱|rolling suitcase|wheeled suitcase|suitcase",
+  "先区分外表面材料和箱体结构。真皮、铝制等外表面另查。",[
+  ["4202122120","塑料外表面 · 各面均为硬质"],
+  ["4202122150","塑料外表面 · 其他"],
+  ["4202128170","化纤外表面 · 其他"]
+],{alone:true});
 function profileFor(q) {
   let picked=null, longest=0;
   for(const p of profiles) for(const k of p.keys) {
@@ -138,6 +232,14 @@ function watts(raw) {
 function specialize(profile,raw,q) {
   if(!profile)return null;
   const p={...profile};
+  if(p.choices){
+    p.rank=code=>{
+      const index=p.choices.findIndex(([id])=>code===id);
+      if(index<0)return null;
+      const [,title,match]=p.choices[index];
+      return [(match?.test(q)?80:40)-index,title];
+    };
+  }
   if(p.type==="adapter"){
     const w=watts(raw);
     const step=w===null?null:w<=50?0:w<=150?1:w<=500?2:3;
@@ -302,6 +404,8 @@ export function createFinder(index){
     if(!q||q.length>150||unknown.test(q)||codeQuery(raw))return empty;
     if(/瑜伽垫|yoga mat/.test(q) && !/橡胶|rubber/.test(q))
       return {...empty,hint:"请补充瑜伽垫的主要材质和发泡结构，例如“橡胶瑜伽垫”。材质不明时不自动试算。"};
+    if(/(?:汽车|车用|家具|车辆|车|柜)门锁|(?:car|cabinet|auto) door lock|(?:电动|气动)扳手|(?:pneumatic|impact|electric) wrench/.test(q))
+      return {...empty,hint:"请补充锁具的使用对象或工具的驱动方式，本次暂不套用建筑门锁或手动工具税号。"};
     if(/电源适配器(?:连接)?线|(?:净化器|吸尘器|净水器)(?:的)?(?:滤芯|滤网)|(?:手机|电脑|笔记本|耳机|吹风机|适配器)(?:保护)?(?:支架|外壳)|(?:air purifier|vacuum cleaner) filter|power adapter (?:cable|cord)|电动牙刷头|electric toothbrush head/.test(q))
       return {...empty,hint:"该品名可能是配件。请补充配件的具体功能和材质，避免按整机试算。"};
     if(/电动螺丝|电动修枝|传动皮带|皮带轮|电源适配器外壳|工业吹风机|充电器外壳|手机充电器线|\b(?:electric|cordless) screwdriver\b/.test(q))return empty;

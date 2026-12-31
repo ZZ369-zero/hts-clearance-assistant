@@ -9,8 +9,8 @@ import { flagGroups, noticesFor, flagReviewIssue, listUrl } from "./flag-evidenc
 import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20270101-20";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20270101-19";
-import { codeQuery } from "./product-finder.js?v=20270101-21";
-import { productLookup } from "./product-client.js?v=20270101-21";
+import { codeQuery } from "./product-finder.js?v=20270101-21b";
+import { productLookup } from "./product-client.js?v=20270101-21b";
 import {
   buildManualAssessmentState,
   calculateManualAssessments,

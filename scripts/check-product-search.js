@@ -28,11 +28,20 @@ for(const [q,code] of Object.entries({
   "wireless bluetooth earbuds":"8518302000","保温杯":"9617001000","stainless steel vacuum flask 1.5L":"9617003000",
   "手机壳":"3926909989","手机":"8517130000","laptop":"8471300100","USB charging cable":"8544429090",
   "电动牙刷":"8509805045","cotton t-shirts":"6109100012","女士棉T恤":"6109100040","女式牛仔裤":"6204628011",
-  "不锈钢六角螺栓":"7318152061","橡胶瑜伽垫":"4016910000"
+  "不锈钢六角螺栓":"7318152061",
+  "棉质床单":"6302319020","cotton bed sheet":"6302319020","printed cotton sheet":"6302219020",
+  "陶瓷杯":"6912004400","ceramic mug":"6912004400","porcelain mug":"6911104500",
+  "玻璃杯":"7013372090","drinking glass":"7013372090","门锁":"8301406030","door lock":"8301406030",
+  "扳手":"8204110030","wrench":"8204110030","adjustable wrench":"8204120000",
+  "智能手表":"8517620090","smart watch":"8517620090","数码相机":"8525894000","laser printer":"8443321020",
+  "真皮手提包":"4202219000","leather handbag":"4202219000","电动剃须刀":"8510100000",
+  "不锈钢锅":"7323930045","铝制平底锅":"7615107155","网线":"8544422000","无接头网线":"8544491000",
+  "electric drill":"8467210010","office desk":"9403308090","金属办公桌":"9403100040",
+  "实木椅":"9401696011","LED台灯":"9405216010","rolling suitcase":"4202122120","橡胶瑜伽垫":"4016910000"
 }))first(q,code);
 for(const q of ["电源适配器","电源适配器 65W/100W","电源适配器 50-150W","power adapter 12Wh"])
   assert.equal(search(q).matched,false,q);
-for(const q of ["","其他","未知商品xyz123","手机支架","电源适配器线","空气净化器滤芯","electric toothbrush head","瑜伽垫","yoga mat","电动螺丝刀","8504409510"])assert.deepEqual(codes(q),[],q);
+for(const q of ["","其他","未知商品xyz123","手机支架","汽车门锁","气动扳手","电源适配器线","空气净化器滤芯","electric toothbrush head","瑜伽垫","yoga mat","电动螺丝刀","8504409510"])assert.deepEqual(codes(q),[],q);
 assert.match(search("瑜伽垫").hint,/材质/);
 assert.ok(codes("running shoes")[0].startsWith("6404"));
 const sample={...data,items:data.items.filter(([code])=>code!=="8504409520")};

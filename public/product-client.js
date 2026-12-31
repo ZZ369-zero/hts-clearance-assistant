@@ -1,4 +1,4 @@
-import {createFinder} from "./product-finder.js?v=20270101-21";
+import {createFinder} from "./product-finder.js?v=20270101-21b";
 
 let cached;
 async function loadFinder(release,stamp) {
