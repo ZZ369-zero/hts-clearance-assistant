@@ -1,4 +1,4 @@
-import { caseHistory, disputedTransfer } from "./adcvd-transfers.js?v=20261231-18";
+import { caseHistory, disputedTransfer } from "./adcvd-transfers.js?v=20270101-19";
 // USITC statistical renumbering. Never treat a transfer as proof of agency or tariff coverage.
 const july = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_july_1_2026_final.pdf";
 const feb = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_january-1-2026-and-february-1-2026.pdf";

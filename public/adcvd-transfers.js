@@ -19,6 +19,28 @@ function record(previous, current, labels, effective, source, page, references =
   caseHistory.push({previous,current:codes,labels,effective,page,url:source+"#page="+page,references,caution});
 }
 
+// The branch labels follow the current HTS. Split dates and the application
+// of an AD/CVD order are independent. Never turn a route into a duty rule.
+const changes = base+"publications/docs/tata/hts/bychapter/";
+const change15 = changes+"1500chgs.pdf";
+record("8202390000","8202390010 8202390040 8202390070",
+  ["有金刚石工作部件","金刚石锯片基体","该分支下的其他商品"],
+  "2011-01-01",changes+"1100chgs.pdf",4,
+  [["8202390080 于 2015-01-01 拆为 0040 和 0070",change15+"#page=3"]]);
+record("6804210000","6804210010 6804210020 6804210030 6804210090",
+  ["金刚石与金属粘结的圆锯片刀头","与圆钢板相连的连续环形金刚石刀头制品",
+    "与圆钢板相连的多段金刚石刀头制品，无切削部件","该分支下的其他商品"],
+  "2015-01-01",change15,2,[["6804210080 于 2019-07-01 再拆分",committee("spring_2019_484f_meeting_minutes")+"#page=2"]]);
+record("2818102000","2818102010 2818102090",
+  ["白色、粉红色或红宝石色，氧化铝重量占比大于 97.5%","该分支下的其他商品"],
+  "2005 年",base+"publications/701_731/pub5645.pdf",37);
+record("3907600030","3907610010 3907610050 3907690010 3907690050",
+  ["黏度数 78 至 88 mL/g（含两端）","黏度数高于 88 mL/g",
+    "黏度数 70 至不足 78 mL/g","黏度数不足 70 mL/g"],
+  "2017 年",base+"publications/701_731/pub5298.pdf",93,
+  [["2019-01-01 两个子目再拆分",committee("fall_2018_484_f_meeting_minutes_summary")+"#page=5"]],
+  "USITC 报告第 93 页正文写 3907.69.0050，脚注 18 写 3907.69.0010。下列为归类分支，不能据此认定案件适用。");
+
 const sizes = ["少于 33","33–45","46–55","56–66","67–88","89–110","111–132","133–154","超过 154"];
 for (const [i, [old, farmed, other]] of [
   ["03","04","17"],["06","05","19"],["09","07","20"],["12","08","22"],["15","10","23"],

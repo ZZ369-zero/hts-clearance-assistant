@@ -1,3 +1,4 @@
+import { caseGuidance } from "./adcvd-guidance.js?v=20270101-19";
 import { buildItaIndex } from "./adcvd-index.js?v=20261231-12";
 import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-14";
 import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-14";
@@ -86,6 +87,16 @@ export function addItaCases(input, local, snapshot) {
     if (record.retained) match.retained = true;
     const review = depositReview(record,snapshot,latestReference(record));
     if (review) match.deposit = review;
+  }
+  // Guidance can describe an existing hit, never add an order or a rate.
+  for (const [id,match] of matches) {
+    if (match.evidence==="exclusion") continue;
+    const guide = caseGuidance(id,digits,snapshot);
+    if (guide) {
+      match.guide = guide;
+      match.reason = guide.text;
+      if (match.matchType?.startsWith("alias")) match.htsAliasNote = "历史税号别名，须核对书面范围。";
+    }
   }
   return [...matches.values(),...other];
 }

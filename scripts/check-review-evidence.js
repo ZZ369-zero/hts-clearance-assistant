@@ -1,6 +1,7 @@
 import { buildItaIndex, caseSources, reviewLegacyCodes } from "../public/adcvd-index.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { caseGuidance } from "../public/adcvd-guidance.js";
 import { addItaCases } from "../public/adcvd-scope.js";
 import { scopeEvidence, scopeAudit } from "../public/adcvd-evidence.js";
 import { noticeFor, dispositionFor } from "../public/notice-hts.js";
@@ -83,6 +84,35 @@ for(const row of checks.adcvdOfficial.scopeRows) {
   assert.equal(hits[0].rate,undefined);
 }
 
+// Historical aliases may explain an existing hit. They never generate a
+// case, merge AD with CVD, or introduce a deposit value.
+const petIds=["A-570-024","C-570-025"];
+const resinRow = read("adcvd").entries.find(r=>r.htsDigits==="3907600030");
+for (const code of ["3907610010","3907610050","3907690010","3907690050"]) {
+  const cases=addItaCases(code,[{...resinRow,matchType:"alias-exact",matchLength:10}],ita);
+  const resin=cases.filter(r=>petIds.includes(r.caseNumbers[0]));
+  assert.deepEqual(resin.map(row=>row.caseNumbers[0]).sort(),petIds);
+  for (const row of resin) {
+    assert.equal(row.rate,undefined);
+    assert.equal(row.deposit,undefined);
+    if (row.guide.status==="原文待核") continue;
+    assert.ok(row.guide.url.endsWith(row.orderTypes[0]==="AD" ? "/2022-07863.htm" : "/2022-07721.htm"));
+    assert.match(row.guide.text,/0\.70 至 0\.88 dL\/g/);
+    assert.equal(row.guide.text.includes("脚注 18"),code.startsWith("390769"));
+  }
+}
+const oldResin=ita.cases.find(r=>r.case==="A-570-024");
+const onlyHistorical={cases:[{...oldResin,codes:["3907600030"]}]};
+assert.deepEqual(addItaCases("3907690010",[],onlyHistorical),[]);
+assert.equal(caseGuidance("A-570-024","3907690099",ita),null);
+assert.equal(caseGuidance("A-570-882","2818102010",ita),null);
+for (const snap of [null, {...onlyHistorical,discoveryError:"failed"}, {...onlyHistorical,withoutHts:[oldResin]},
+  {cases:[oldResin,oldResin]}, {cases:[{...oldResin,retained:true}]},
+  {cases:[{...oldResin,scope:{digest:"different"}}]}, {...onlyHistorical,failed:{"A-570-024":true}}]) {
+  const guide=caseGuidance("A-570-024","3907610010",snap);
+  assert.equal(guide.status,"原文待核");
+  assert.doesNotMatch(guide.text,/0\.70|50%/);
+}
 const ad = checks.adcvdLocal;
 assert.equal(ad.categories.reduce((n,r)=>n+r.count,0),ad.unmatched.length);
 assert.equal(new Set(ad.review.map(r=>r.code)).size,ad.unmatched.length);
@@ -135,6 +165,10 @@ for (const row of ad.review.filter(r=>r.transfer)) {
   }
 }
 for (const [previous,expected] of [
+  ["3907600030",["3907610010","3907610050","3907690010","3907690050"]],
+  ["2818102000",["2818102010","2818102090"]],
+  ["6804210000",["6804210010","6804210020","6804210030","6804210090"]],
+  ["8202390000",["8202390010","8202390040","8202390070"]],
   ["0306.17.00.03",["0306170004","0306170017"]],["0306170040",["0306170041","0306170042"]],
   ["7306305025",["7306305026","7306305027"]],["7604293010",["7604293030","7604293060","7604293090"]],
   ["9403908041",["9403999040","9403999045"]],["9401905081",["9401999030","9401999040","9401999085"]],

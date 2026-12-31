@@ -96,6 +96,15 @@ GitHub Pages 的同步任务由 `.github/workflows/static-pages.yml` 运行。�
 - 沿用每日两次的 ITA 和联邦公报检查。抓取失败、案件页沿用旧记录、范围指纹变化、关联公告换版或同日多公告冲突时，相关企业表暂停展示。更新后的静态清单记录暂停案号及原因。公告表按审核版本冻结，不自动将新公告的数值用于试算。
 - 手动执行 `npm run check:deposit-sources`，重新下载联邦公报 XML 并比对原文指纹、案号、国家、列名和提取结果。离线复核可执行 `python scripts/review-deposit-tables.py --source-dir <目录>`，原文按文号末五位命名，例如 `22353.xml`。复核新公告和脚注、修正关系、列别与日期后，维护脚本中的固定清单并加 `--write` 重建表，再运行 `npm run check`。
 
+### 双反历史号与商品条件
+
+历史编码按十位、八位和六位分别显示待核内容。数据中心只有在全部现行分支都有同案独立列名且没有证据冲突时才结束编码核对。案件适用范围、企业及入境日另外核查。
+
+- 旧号 `8202390000`、`6804210000` 分别按 2011、2015、2019 年 USITC 变更表查找锯片分支。[A-570-900 书面范围](https://www.govinfo.gov/content/pkg/FR-2026-11-16/html/2026-23253.htm)另列排除条件。
+- `2818102000` 的两个分支见 [USITC 第 37 页](https://www.usitc.gov/publications/701_731/pub5645.pdf#page=37)。精制棕刚玉 A-570-882 的提示只在对应命中时显示。铸造焦旧号 `2704000010` 仅按[案件公告](https://www.govinfo.gov/content/pkg/FR-2023-10-31/html/2023-23963.htm)给出线索。
+- `3907600030` 经 2017 年换号和 [2019 年再拆分](https://www.usitc.gov/tariff_affairs/documents/fall_2018_484_f_meeting_minutes_summary.pdf#page=5)展示四个归类分支。[USITC 第 93 页](https://www.usitc.gov/publications/701_731/pub5298.pdf#page=93)正文与脚注 18 的 3907.69 尾号有差异。按[反倾销公告](https://www.govinfo.gov/content/pkg/FR-2022-04-13/html/2022-07863.htm)和[反补贴公告](https://www.govinfo.gov/content/pkg/FR-2022-04-11/html/2022-07721.htm)分别核对商品条件。
+- `public/adcvd-guidance.js` 只解释已匹配的案号。原文有变、抓取失败、记录重复或沿用旧记录时暂停引用商品条件。更新提示前请重新比对 ITA 书面范围及公报，不能只更新摘要值。
+
 ### 301 排除期限与 232 换号复核
 
 数据中心分别列出 `9903.88.69` 和 `9903.88.70` 的第 99 章起止日期。按美东日期在截止前 30 天内提醒，剩余 7 天、3 天、1 天和截止当天分别提示。期限冲突、条款重复或日期无法识别时，暂停对应条款的自动排除。公告抓取超时和新公告只提示复核，工具不会自动续期。条款期间仍须结合具体商品和入境条件判断。

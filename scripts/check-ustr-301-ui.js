@@ -296,6 +296,23 @@ if (legacyAudit.routes) {
   for (const r of legacyAudit.review)
     assert.equal(history.split("<b>"+r.code+"</b> · ").length-1,1,r.code);
 }
+for (const code of ["3907690010","3907690050"]) {
+  await selectHts(itaPage,code);
+  const html=itaPage.els.adMatches.innerHTML;
+  assert.match(html,/A-570-024/);
+  assert.match(html,/C-570-025/);
+  if (!html.includes("原文待核")) {
+    assert.match(html,/3907\.69\.0050.*脚注 18.*3907\.69\.0010/);
+    assert.match(html,/2022-07863\.htm/);
+    assert.match(html,/2022-07721\.htm/);
+    // Help buttons repeat the full explanation in title and aria-label.
+    const visible=html.replace(/<[^>]+>/g,"");
+    assert.equal(visible.split("脚注 18").length-1,1);
+    assert.match(html,/本案保证金另核/);
+  }
+  assert.doesNotMatch(html,/本地整理表 · 十位税号/);
+  assert.equal(itaPage.els.adCvdRate.value,"0");
+}
 const audit232 = itaPage.state.syncSources.find(s=>s.id==="section232").audit;
 if (audit232.pending232?.length) {
   assert.match(cards,/按现行税号查看清单差异/);
@@ -818,6 +835,8 @@ await renumber.page.search("8413919010",true);
 assert.doesNotMatch(renumber.page.els.searchGuide.innerHTML,/data-successor="8413919041"/);
 assert.match(renumber.page.els.searchGuide.innerHTML,/部分后续号/);
 for (const [previous, date, next] of [
+  ["3907600030","2017 年",["3907610010","3907610050","3907690010","3907690050"]],
+  ["8202390000","2011-01-01",["8202390010","8202390040","8202390070"]],
   ["0306170003","2021-07-01",["0306170004","0306170017"]],
   ["0306.17.00.40","2021-07-01",["0306170041","0306170042"]],
   ["8517700000","2022-01-27",["8517710000","8517790000"]],

@@ -6,9 +6,9 @@ import { scopeRulingFor, caseAlert, instructionFor, subcaseNumber, companyRows, 
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=20261231-16";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, noticesFor, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261231-15";
-import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-batch18";
+import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20270101-19";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
-import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-14";
+import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20270101-19";
 import {
   buildChineseSearchPlan,
   normalizeSearchText,
@@ -1421,20 +1421,36 @@ function historyReferences(guide) {
   return links.length ? "<br>"+links.join(" · ") : "";
 }
 
+function legacyReviewStep(row) {
+  if (row.independent) return "同案关联已核对，商品范围和企业保证金另核。";
+  if (row.code.length<10) return "仅有 "+row.code.length+" 位历史编码，请查现行十位申报号。不能按前缀扩大案件范围。";
+  if (row.transfer) return "逐个核对下列分支缺少的同案依据，不沿用旧号税率。";
+  if (row.code==="2704000010" && row.cases.includes("A-570-862"))
+    return '铸造焦案可核对 2704.00.0011。仅有该案的换号依据，其他焦炭仍需另查。 <a href="https://www.govinfo.gov/content/pkg/FR-2023-10-31/html/2023-23963.htm" target="_blank" rel="noopener noreferrer">联邦公报 ↗</a>';
+  return "请补查 USITC 历史换号表。同案或相邻号只能提供检索线索。";
+}
+
+function legacyCaseLink(id) {
+  return (id.startsWith("A-") ? "反倾销 " : id.startsWith("C-") ? "反补贴 " : "")+caseLink(id);
+}
+
 function renderReviewRow(r, noteTables) {
   const guide = r.cases ? splitGuide(r.code) : null;
+  const step = r.cases && !guide?.caution ? "<br>"+legacyReviewStep(r) : "";
   const codes = values=>escapeHtml(values.join(" / "));
   const link = r.transfer && /^https:\/\/www\.usitc\.gov\//.test(r.transfer.url)
-    ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.transfer.url)}">USITC 换号 ↗</a>` +
+    ? `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(guide?.url || r.transfer.url)}">USITC 换号 ↗</a>` +
       (r.successors ? "" : " → " + codes(r.transfer.current))
     : r.siblings?.length ? "同一子目还有 " + r.siblings.length + " 项，未确认对应关系" : "未核实后续编码";
   const archive = r.archive && /^https:\/\/www\.usitc\.gov\//.test(r.archive) ?
     `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(r.archive)}">USITC 修订文本 ↗</a> ${escapeHtml(r.note)}` : "";
   const successors = (r.successors || []).map(s=>{
     if (r.cases) {
-      const present = s.current.length ? "同案列明 "+s.current.map(caseLink).join(" / ") : "";
-      const pending = s.missing.length ? "待核 "+s.missing.map(caseLink).join(" / ") : "";
-      return "<p>→ "+escapeHtml(s.code)+" · "+[present,pending].filter(Boolean).join(" · ")+"</p>";
+      const present = s.current.length ? "同案列明 "+s.current.map(legacyCaseLink).join(" / ") : "";
+      const pending = s.missing.length ? "待核 "+s.missing.map(legacyCaseLink).join(" / ") : "";
+      const option = guide?.options?.find(o=>o.code===s.code);
+      return "<p>→ "+escapeHtml(s.code)+(option ? " · "+escapeHtml(option.label) : "")+
+        "<br>"+[present,pending].filter(Boolean).join(" · ")+"</p>";
     }
     return `<p>→ ${escapeHtml(s.code)} · ${s.complete ? "独立列有 " + codes(s.current) :
       s.missing.length ? "仍需核对 " + codes(s.missing) : "第 99 章注释覆盖范围待核"}${renderNoteCoverage(compareNoteCoverage(noteTables, r.code, s.code))}</p>`;
@@ -1445,9 +1461,9 @@ function renderReviewRow(r, noteTables) {
     const text = item?.sameParent?.length ? "同八位 " + codes(item.sameParent) :
       six ? "同六位 " + codes(six.active) : item?.activeCount ? "另列 " + item.activeCount + " 个现行号" :
       item?.subheadings?.length ? "同案八位子目 " + codes(item.subheadings) : "需查书面范围";
-    return `<p>${caseLink(id)}${item?.retained || six?.retained ? "（沿用旧记录）" : ""} · ${text}</p>`;
+    return `<p>${legacyCaseLink(id)}${item?.retained || six?.retained ? "（沿用旧记录）" : ""} · ${text}</p>`;
   }).join("");
-  return `<p><b>${escapeHtml(r.code)}</b> · ${link}${archive ? " · " + archive : ""}${r.aliases?.length ? " · 可查别名 " + codes(r.aliases) : ""}${historyReferences(guide)}</p>${successors}${related}`;
+  return `<p><b>${escapeHtml(r.code)}</b> · ${link}${archive ? " · " + archive : ""}${r.aliases?.length ? " · 可查别名 " + codes(r.aliases) : ""}${historyReferences(guide)}${step}</p>${successors}${related}`;
 }
 
 function renderAuditDetails(audit) {
@@ -1499,7 +1515,10 @@ function renderAuditDetails(audit) {
       group("有换号路径，部分同案记录待核",rows.filter(r=>r.transfer && !r.independent && r.successors.some(s=>s.current.length)),renderReviewRow);
       group("有换号路径，后续号未核实同案记录",rows.filter(r=>r.transfer && !r.independent && !r.successors.some(s=>s.current.length)),renderReviewRow);
       const unresolved = rows.filter(r=>!r.transfer);
-      group("尚无完整换号路径",unresolved,r=>"<p>"+escapeHtml(r.category)+"</p>"+renderReviewRow(r));
+      for (const length of [10,8,6]) {
+        group("尚无完整换号路径 · "+length+" 位旧号",unresolved.filter(r=>r.code.length===length),
+          r=>"<p>"+escapeHtml(r.category)+"</p>"+renderReviewRow(r));
+      }
       group("后续号均有同案依据",rows.filter(r=>r.independent),renderReviewRow);
     } else {
       sections.push("<span>按线索分组。关联案号仅供核查，不能据此扩大征税范围。</span>");
@@ -1719,8 +1738,8 @@ function renderSearchHistory() {
 function renderLegacyLookup() {
   const hit = state.legacyLookup;
   if (!hit) return;
-  const note = state.origin==="CN" ? "中国原产历史案号 "+hit.cases.map(caseLink).join("、")+
-    "。仅列基础库记录，请查案件书面范围。不能据此认定征税或豁免。" :
+  const note = state.origin==="CN" ? "中国原产历史案号 "+hit.cases.map(legacyCaseLink).join("、")+
+    "。请查案件书面范围，不能据此认定征税或豁免。<br>"+legacyReviewStep(hit) :
     "原记录来自中国双反基础库，不能用于当前原产国。";
   els.searchGuide.classList.remove("hidden");
   els.searchGuide.innerHTML = '<p class="transfer-intro"><strong>历史编码 '+escapeHtml(hit.code)+
@@ -1735,7 +1754,7 @@ function renderSplitGuide(guide, options) {
     return;
   }
   els.searchGuide.innerHTML = intro + ' 自 ' + escapeHtml(guide.effective) + ' 起换号</strong> · <a target="_blank" rel="noopener noreferrer" href="' +
-    escapeHtml(guide.url) + '">USITC 换号表第 ' + guide.page + ' 页 ↗</a>'+historyReferences(guide)+'<br>' +
+    escapeHtml(guide.url) + '">' + (guide.url.includes("/701_731/") ? "USITC 报告第 " : "USITC 换号表第 ") + guide.page + ' 页 ↗</a>'+historyReferences(guide)+'<br>' +
     '请按材质、用途和归类选择现行号。旧号的税项和监管条件不自动转用。' +
     (options.length < guide.options.length ? ' 部分后续号未见于当前税表，请核对最新版本。' : '') + '</p>' +
     options.map(({code,label})=>'<button type="button" class="transfer-option" data-successor="' +
@@ -3188,7 +3207,13 @@ async function loadAdditionalDuties(row) {
     if (requestId !== state.additionalDutyRequestId) {
       return;
     }
-    adCvdItems = (adCvd.value || []).map(renderAdCvdRestrictionItem);
+    const shownConditions = new Set();
+    adCvdItems = (adCvd.value || []).map(match=>{
+      const text = match.guide?.text;
+      const repeated = Boolean(text && shownConditions.has(text));
+      if (text) shownConditions.add(text);
+      return renderAdCvdRestrictionItem(match,repeated);
+    });
     const warning = adCvd.warning || (adCvd.itaUnavailable ? "ITA 案件库不可用，仅列基础表线索。" : "");
     if (warning) adCvdItems.push('<div class="restriction-empty">'+escapeHtml(warning)+'请人工复核。</div>');
     if (adCvd.value?.length) state.adAlert = adCvd.value.some(x=>x.matchType==="scope-transfer")
@@ -3901,7 +3926,19 @@ function renderDepositReview(review, company = "", productView = false, query = 
     filter + (expanded ? "" : list) + broad + '</details>';
 }
 
-function renderAdCvdRestrictionItem(match) {
+function renderCaseGuidance(guide, id, repeated) {
+  const link = (url,name)=>'<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(url)+'">'+escapeHtml(name)+' ↗</a>';
+  const links = [caseLink(id)];
+  if (/^https:\/\/www\.govinfo\.gov\/content\/pkg\/FR-\d{4}-\d{2}-\d{2}\/html\/\d{4}-\d+\.htm$/.test(guide.url))
+    links.push(link(guide.url,"联邦公报 "+guide.date));
+  if (guide.report==="https://www.usitc.gov/publications/701_731/pub5298.pdf#page=93")
+    links.push(link(guide.report,"USITC 第 93 页"));
+  const message = repeated && guide.checkedAt ? "商品条件与上方相同，本案保证金另核。" : guide.text;
+  const checked = guide.checkedAt ? " · ITA 核对 "+escapeHtml(String(guide.checkedAt).slice(0,10)) : "";
+  return `<small class="adcvd-scope"><strong>${escapeHtml(guide.status)}</strong> · 未自动计税<br>${escapeHtml(message)}<br>${links.join(" · ")}${checked}</small>`;
+}
+
+function renderAdCvdRestrictionItem(match, repeated = false) {
   const types = match.orderTypes?.length ? match.orderTypes.join("/") : "AD/CVD";
   const cases = match.caseNumbers?.length ? match.caseNumbers.join(" / ") : "案号待核";
   const product = [match.productZh, match.productEn].filter(Boolean).join(" / ");
@@ -3917,14 +3954,14 @@ function renderAdCvdRestrictionItem(match) {
   const title = [
     product,
     match.htsAliasNote,
-    evidence || match.notice || isCanvas ? match.reason : "本地整理表提供的候选案号，需复核现行状态。",
+    match.guide || evidence || match.notice || isCanvas ? match.reason : "本地整理表提供的候选案号，需复核现行状态。",
     "HTS 仅作清单匹配提示，是否适用以 DOC/CBP scope 及原产国、产品规格为准；税率需按案件现金保证金率另行确认。"
   ].filter(Boolean).join(" ");
 
   return `
     <div class="restriction-item adcvd-hit">
       <div class="restriction-main">
-        <strong>${isCanvas ? "美国对华反倾销" : "AD/CVD-反倾销反补贴"}</strong>
+        <strong>${isCanvas ? "美国对华反倾销" : types==="AD" ? "反倾销" : types==="CVD" ? "反补贴" : "AD/CVD-反倾销反补贴"}</strong>
         <em class="material-badge">${escapeHtml(types)}</em>
         <span>${escapeHtml(matchedHts)}</span>
         <b>${escapeHtml(cases)}</b>
@@ -3942,13 +3979,13 @@ function renderAdCvdRestrictionItem(match) {
         ${match.matchType==="scope-transfer" ? '<a href="'+escapeHtml(splitGuide(match.htsDigits).url)+'" target="_blank" rel="noopener noreferrer"> USITC 换号表 ↗</a>' : ""}
         <br>${escapeHtml(match.reason)}
       </small>` : ""}
-      ${match.itaCheckedAt && !isCanvas ? `<small class="adcvd-scope">
+      ${match.guide ? renderCaseGuidance(match.guide,cases,repeated) : match.itaCheckedAt && !isCanvas ? `<small class="adcvd-scope">
         ITA · ${escapeHtml(evidence || "案件记录")}${match.retained ? " · 沿用旧记录" : ""} · ${escapeHtml(String(match.itaCheckedAt).slice(0, 10))}
         <a href="https://beta.trade.gov/adcvd?adcvdcase=${encodeURIComponent(cases)}#${exclusion || match.evidence==="scope" ? "scope" : "hts"}" target="_blank" rel="noopener noreferrer">核对案件原文 ↗</a>
         <br>${escapeHtml(match.reason)}
       </small>` : ""}
-      ${!match.itaCheckedAt && !isCanvas && !match.notice ? `<small class="adcvd-scope">
-        本地整理表 · ${match.matchLength === 10 ? "十位税号" : Number(match.matchLength || match.htsDigits?.length) + " 位前缀"} · ${(match.caseNumbers || []).map(caseLink).join(" / ")} · 需复核现行范围
+      ${!match.guide && !match.itaCheckedAt && !isCanvas && !match.notice ? `<small class="adcvd-scope">
+        本地整理表 · ${match.matchType?.startsWith("alias") ? "历史别名线索" : match.matchLength === 10 ? "十位税号" : Number(match.matchLength || match.htsDigits?.length) + " 位前缀"} · ${(match.caseNumbers || []).map(caseLink).join(" / ")} · 需复核现行范围
       </small>` : ""}
       ${!exclusion && match.deposit && match.deposit.id === cases ?
         '<div class="cbp-case" data-cbp-case="'+escapeHtml(cases)+'">'+renderDepositReview(match.deposit,"",true)+'</div>' :
