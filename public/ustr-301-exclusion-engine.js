@@ -1,5 +1,9 @@
 const EXCLUSION_CODE = "9903.88.69";
 const VALID_FROM = "2024-06-15";
+export const ustrHeadings = Object.freeze({
+  [EXCLUSION_CODE]: VALID_FROM,
+  "9903.88.70": "2024-01-01"
+});
 export const VALID_TO = "2027-01-09";
 // Only these officially verified scopes can affect estimates. Product-specific
 // entries additionally require an explicit confirmation; an HTS match is not enough.
@@ -161,8 +165,8 @@ function parseHeadingDate(raw) {
 // Match the full English range in the actual Chapter 99 heading. A date in
 // another note, an impossible date or conflicting source text is not evidence.
 export function chapter99Period(row) {
-  const start = row?.htsno === EXCLUSION_CODE ? VALID_FROM : row?.htsno === "9903.88.70" ? "2024-01-01" : null;
-  if (!start) return null;
+  const start = Object.hasOwn(ustrHeadings, row?.htsno) && ustrHeadings[row.htsno];
+  if (!start || row.duplicateHeading) return null;
   const texts = [...new Set([row.descriptionEn,row.description].filter(Boolean))];
   const dates = texts.map(text => {
     const clean = String(text).replace(/\s+/g," ");
@@ -176,22 +180,53 @@ export function chapter99Period(row) {
   return {from:first[0], through:first[1], agrees:first[0]===start && first[1]===VALID_TO};
 }
 
+// Do not let the last of two duplicate headings silently win a Map lookup.
+export function ustrPeriods(rows) {
+  return Object.fromEntries(Object.keys(ustrHeadings).map(code => {
+    const matches = Array.isArray(rows) ? rows.filter(r => r?.htsno === code) : [];
+    return [code, matches.length === 1 ? chapter99Period(matches[0]) : null];
+  }));
+}
+
+export function periodAgrees(periods, code) {
+  const period = periods?.[code];
+  return Object.hasOwn(ustrHeadings, code) && period?.agrees === true &&
+    period.from === ustrHeadings[code] && period.through === VALID_TO;
+}
+
+// These are review priorities, not additional expiry dates or new legal rules.
+function deadlineStage(days) {
+  if (!Number.isFinite(days)) return ["unknown", ""];
+  if (days < 0) return ["expired", "已过核实期限，未自动续期"];
+  if (days === 0) return ["today", "今天截止（美东）"];
+  const left = "距截止 " + days + " 天";
+  if (days === 1) return ["tomorrow", left + "，明日截止（美东）"];
+  if (days <= 3) return ["urgent", left + "，请复核入境日期"];
+  if (days <= 7) return ["week", left + "，请查最新公告"];
+  return days <= 30 ? ["upcoming", left] : ["normal", ""];
+}
+
 // Use the same Eastern calendar day for the page, the local trial and Actions.
 // An upcoming deadline is a reminder, never evidence of an extension.
-export function reviewUstrPeriod(review, now = Date.now()) {
+export function reviewUstrPeriod(review, now = Date.now(), heading = null) {
   const check = review?.checks?.ustr301;
   const age = Number(now) - Date.parse(check?.checkedAt);
   const day = normalizeUstrEntryDate(now);
   const days = (Date.parse(VALID_TO) - Date.parse(day)) / 86400000;
-  const agrees = review?.chapter99PeriodAgrees === true && review.chapter99From === VALID_FROM &&
-    review.chapter99Through === VALID_TO && review.verified301Through === VALID_TO;
-  const issue = !agrees || !Number.isFinite(days) ? "第 99 章与核实期限不符或日期缺失" :
+  // Legacy summary fields describe the whole snapshot. A product only needs
+  // its own heading, plus the independently verified bulletin deadline.
+  const agrees = review?.verified301Through === VALID_TO && (Object.hasOwn(ustrHeadings, heading) ||
+    (review.chapter99PeriodAgrees === true && review.chapter99From === VALID_FROM && review.chapter99Through === VALID_TO));
+  const codes = Object.hasOwn(ustrHeadings, heading) ? [heading] : Object.keys(ustrHeadings);
+  const conflicts = codes.filter(code => !periodAgrees(review?.chapter99Periods, code));
+  const issue = !review ? "301 官方核对记录暂不可用" :
+    conflicts.length ? conflicts.join("、") + " 第 99 章期限不符或缺失" :
+    !agrees || !Number.isFinite(days) ? "第 99 章与核实期限不符或日期缺失" :
     check?.failedAt || !Number.isFinite(age) || age < -60000 || age >= 14*3600000 ||
     !Array.isArray(check.notices) || !(check.count > 0) ? "USTR 公告核查失败或已超时" :
     check.notices.length ? "USTR 有新排除候选公告待核" : "";
-  const reminder = !Number.isFinite(days) ? "" : days < 0 ? "已过核实期限，未自动续期" :
-    days === 0 ? "今天截止（美东）" : days <= 30 ? "距截止 " + days + " 天" : "";
-  return {day, days, through:VALID_TO, issue, reminder};
+  const [stage, reminder] = deadlineStage(days);
+  return {day, days, through:VALID_TO, issue, reminder, stage};
 }
 
 export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = null, context = {}) {
@@ -231,7 +266,10 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
       && excludedBy === EXCLUSION_CODE
       && hasVerifiedListedExclusionRelationship(row, rowsByCode.get(EXCLUSION_CODE), listedExclusion.baseCode);
     const tracked = excludedBy === EXCLUSION_CODE || excludedBy === "9903.88.70";
-    const disputedPeriod = tracked && !chapter99Period(rowsByCode.get(excludedBy))?.agrees;
+    // A conflict for one heading must not revoke the other. A delayed notice
+    // check alone does not change the published Chapter 99 dates.
+    const disputedPeriod = tracked && (!chapter99Period(rowsByCode.get(excludedBy))?.agrees ||
+      (context.periods !== undefined && !periodAgrees(context.periods, excludedBy)));
     const expired = tracked && entryDate > VALID_TO;
     if (expired || disputedPeriod) {
       const status = disputedPeriod ? "期限待核" : "排除已截止";

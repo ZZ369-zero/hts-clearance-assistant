@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period, listedExclusionHeading, conditionalExclusionFor } from "../public/ustr-301-exclusion-engine.js";
+import { applyChapter99ExclusionRules, normalizeUstrEntryDate, ustrPeriods, chapter99Period, listedExclusionHeading, conditionalExclusionFor } from "../public/ustr-301-exclusion-engine.js";
 
 const chapter99 = JSON.parse(await readFile(new URL("../public/data/chapter99.json", import.meta.url), "utf8"));
 const rowsByCode = new Map(chapter99.value.filter((row) => ["9903.88.01", "9903.88.03", "9903.88.69"].includes(row.htsno)).map((row) => [row.htsno, row]));
@@ -62,6 +62,16 @@ const assertSprayerNotExcluded = (result, label) => {
 };
 
 const heading = rowsByCode.get("9903.88.69");
+const periods = ustrPeriods(chapter99.value);
+assert.equal(periods["9903.88.70"].from,"2024-01-01");
+assert.equal(ustrPeriods([...chapter99.value,heading])[heading.htsno],null);
+assertExcluded(apply({periods:{...periods,"9903.88.70":null}}),"Independent .70 conflict");
+for (const bad of [null,{}, {...periods[heading.htsno],through:"2027-02-01"}, {...periods[heading.htsno],from:"2024-01-01"}]) {
+  const conflict={periods:{...periods,[heading.htsno]:bad}};
+  assertNotExcluded(apply(conflict),"Conflicting .69 evidence");
+  assertSprayerNotExcluded(applySprayer(conflict),"Conflicting .69 evidence");
+  assert.equal(baseRule(apply(conflict)).exemptionStatus,"期限待核");
+}
 assert.deepEqual(chapter99Period(heading), {from:"2024-06-15",through:"2027-01-09",agrees:true});
 assert.equal(chapter99Period({...heading,htsno:"9903.88.03"}),null);
 assert.equal(chapter99Period({...heading,descriptionEn:heading.descriptionEn+" "+heading.descriptionEn}),null);

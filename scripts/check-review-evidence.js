@@ -177,7 +177,7 @@ for (const id of ["section232","fdaFlags"]) {
   assert.equal(pendingCodes(audit).length+audit.independent,audit.unmatched.length);
   for (const row of audit.review) for (const s of row.successors || []) {
     const alerts = transferAlerts(s.code,[{id,audit}]);
-    assert.equal(alerts.some(a=>a.previous===row.code),!s.complete);
+    assert.equal(alerts.some(a=>a.previous===row.code),id==="section232" || !s.complete);
   }
 }
 // A recorded transfer alone cannot make a regulator flag apply or clear a warning.
@@ -230,9 +230,32 @@ assert.equal(localComplete.review[0].successors[0].complete,true);
 const duplicate = review232Transfers({review:["8413919055","8413919060"].map(code=>({
   code,successors:[{code:"8413919044",complete:false}]}))},null);
 assert.equal(duplicate.pending232.length,1);
+assert.equal(duplicate.pending232[0].level,"unavailable");
+assert.equal(compare("8413919010","8413919015").level,"unlisted");
+assert.equal(disagree.pending232[0].level,"parent");
+const confirmed=structuredClone(evidence);
+confirmed.byCode["8479909510"].push({number:"8479.90.9510",note:"16(c)(ix)",page:241});
+assert.equal(compareNoteCoverage(confirmed,"8479909596","8479909510").level,"exact");
+const recovered=review232Transfers(disagree,confirmed);
+assert.equal(recovered.independent,1);
+const missingTable=review232Transfers(recovered,null);
+assert.equal(missingTable.independent,0);
+assert.equal(missingTable.pending232[0].level,"unavailable");
+assert.equal(transferAlerts("8479909510",[{id:"section232",audit:missingTable}]).length,1);
+assert.deepEqual(review232Transfers(missingTable,confirmed),recovered);
+const pinned = {...section232Review({...fixture,url:notePdf(release)},release),checkedAt:check.checkedAt};
+assert.equal(pinned.url,chapter99Pdf);
+assert.equal(pinned.pdfUrl,notePdf(release));
+assert.equal(transferEvidence(pinned,release,now).release,release);
+assert.equal(transferEvidence({...check,pdfUrl:notePdf("2026HTSRev23")},release,now),null);
+assert.equal(transferEvidence({...check,url:notePdf("2026HTSRev23")},release,now),null);
+assert.throws(()=>section232Review({...fixture,url:notePdf("2026HTSRev23")},release));
 assert.deepEqual(duplicate.pending232[0].previous,["8413919055","8413919060"]);
 assert.deepEqual(duplicate.pending232[0].missing,[]);
 assert.equal(transferEvidence(check,release,now+14*3600000),null);
+const emptyOld = structuredClone(check);
+emptyOld.byCode["8479909596"]=[];
+assert.equal(transferEvidence(emptyOld,release,now,localComplete),null);
 assert.equal(transferEvidence(check,release,now-61000),null);
 for (const patch of [{release:"2026HTSRev25"},{url:"invalid"},{checkedAt:"bad"},{failedAt:check.checkedAt},{byCode:{}}])
   assert.equal(transferEvidence({...check,...patch},release,now),null);
@@ -250,6 +273,8 @@ const base = {document_number:"2026-22925",title:"China exclusion extension",
 const candidate = {...base,document_number:"test",title:"China Section 301 exclusions"};
 const mexico = {...base,document_number:"other",title:"Section 301 investigation of Mexico"};
 assert.equal(exclusionBulletins({count:3,results:[base,candidate,mexico]}).length,1);
+for (const title of ["Notice of Product Exclusion Extensions","Extension of Exclusions for Technology Transfer, Intellectual Property, and Innovation"])
+  assert.equal(exclusionBulletins({count:2,results:[base,{...candidate,title}]}).length,1);
 for (const data of [{count:1,results:[candidate]},{count:2,results:[base]},{count:2,results:[base,base]},{}])
   assert.throws(()=>exclusionBulletins(data));
 console.log("Passed review checks for notice scope, duplicate cases, transfers, historical prefixes and USTR bulletin completeness.");

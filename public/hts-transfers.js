@@ -73,12 +73,13 @@ export function notePdf(release) {
 export function transferEvidence(check, release, now = Date.now(), audit = null) {
   const age = now - Date.parse(check?.checkedAt);
   if (!notePdf(release) || check?.release !== release || check.url !== chapter99Pdf ||
+      (check.pdfUrl !== undefined && ![chapter99Pdf, notePdf(release)].includes(check.pdfUrl)) ||
       check.failedAt || !Number.isFinite(age) || !Number.isInteger(check.count) || check.count <= 0 ||
       age < -60000 || age >= 14*3600000 || !Object.keys(check.byCode || {}).length) return null;
   const evidence = { byCode:check.byCode, release };
   for (const code of audit?.unmatched || []) {
     // Omitting an entire old number must not silently clear its review.
-    if (Object.hasOwn(splits,code) && !Object.hasOwn(check.byCode,code)) return null;
+    if (Object.hasOwn(splits,code) && !check.byCode[code]?.length) return null;
   }
   for (const {previous,current} of transfers) {
     if (!Object.hasOwn(check.byCode,previous)) continue;
@@ -98,7 +99,9 @@ export function compareNoteCoverage(evidence, old, current) {
   if (![old,current].every(key=>byCode[key].every(item=>valid(item,key)))) return null;
   const present = byCode[current];
   const missing = byCode[old].filter(item=>!present.some(v=>v.note===item.note));
-  return {present, missing, release:evidence.release};
+  const level = present.some(item=>item.number.replaceAll(".","")===current)
+    ? "exact" : present.length ? "parent" : "unlisted";
+  return {present, missing, level, release:evidence.release};
 }
 
 // The local list may carry every old heading while a later Chapter 99 table
@@ -110,16 +113,17 @@ export function review232Transfers(audit, noteTables) {
     if (!row.successors?.length) return row;
     const successors = row.successors.map(s=>{
       const coverage = compareNoteCoverage(noteTables,row.code,s.code);
-      const noteGap = Boolean(coverage?.missing.length);
-      const complete = s.complete && !noteGap;
+      const localComplete = s.localComplete ?? s.complete;
+      const noteGap = !coverage?.present.length || coverage.missing.length > 0;
+      const complete = localComplete && !noteGap;
       if (!complete) {
-        if (!pending.has(s.code)) pending.set(s.code,{code:s.code,previous:[],present:new Set(),missing:new Set()});
+        if (!pending.has(s.code)) pending.set(s.code,{code:s.code,previous:[],level:coverage?.level || "unavailable",present:new Set(),missing:new Set()});
         const item = pending.get(s.code);
         item.previous.push(row.code);
         for (const ref of coverage?.present || []) item.present.add(ref.note);
         for (const ref of coverage?.missing || []) item.missing.add(ref.note);
       }
-      return {...s,complete,noteGap};
+      return {...s,localComplete,complete,noteGap};
     });
     return {...row,successors,independent:successors.every(s=>s.complete)};
   });
@@ -136,9 +140,10 @@ export function transferAlerts(hts, sources) {
       if (transfer.current.includes(input) && source.audit?.unmatched?.includes(transfer.previous)) {
         const prior = source.audit.review?.find(r=>r.code===transfer.previous);
         const successor = prior?.successors?.find(s=>s.code===input);
-        if (successor?.complete && !transfer.caution) continue;
         const coverage = source.id === "section232"
           ? compareNoteCoverage(source.audit.noteTables, transfer.previous, input) : null;
+        if (successor?.complete && !transfer.caution &&
+            (source.id !== "section232" || (coverage?.present.length && !coverage.missing.length))) continue;
         matches.push({ ...transfer, id:source.id, source: source.name, currentCases:successor?.current || [], missing:successor?.missing || [], coverage });
       }
     }

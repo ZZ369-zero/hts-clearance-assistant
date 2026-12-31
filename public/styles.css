@@ -2508,6 +2508,27 @@ dd {
 .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr)); gap: 8px; }
 .review-grid > div { background: var(--soft-blue); padding: 10px 12px; border-radius: 7px; }
 .review-grid a { color: var(--navy); }
+.sync-source-card .transfer-review { padding: 8px 0; line-height: 1.65; }
+.transfer-review + .transfer-review { border-top: 1px solid var(--line); }
+.transfer-review b { color: var(--navy); font-size: 13px; }
+.note-page { white-space: nowrap; }
+.ustr-deadline {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid #39779b;
+  background: var(--soft-blue);
+  line-height: 1.55;
+}
+.ustr-deadline b { margin-right: 6px; font-variant-numeric: tabular-nums; }
+.ustr-deadline small { font-size: 12px; }
+.ustr-deadline[data-stage="week"] { background: #fff7e4; border-color: #aa6900; }
+.ustr-deadline:is([data-stage="review"], [data-stage="urgent"], [data-stage="tomorrow"], [data-stage="today"], [data-stage="expired"]) {
+  background: #fff1ec;
+  border-color: #b33a16;
+  color: #842d14;
+}
 
 /* Product identity, estimates and local history */
 .query-head,.product-tools,.agency-line,.path-fold li > div,.product-dialog header {

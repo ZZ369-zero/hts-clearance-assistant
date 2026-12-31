@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { noteLabels, transfers, chapter99Pdf } from "../public/hts-transfers.js";
-import { VALID_TO, chapter99Period } from "../public/ustr-301-exclusion-engine.js";
+import { noteLabels, transfers, chapter99Pdf, notePdf } from "../public/hts-transfers.js";
+import { VALID_TO, ustrPeriods, periodAgrees } from "../public/ustr-301-exclusion-engine.js";
 
 const dir = new URL("../public/data/", import.meta.url);
 const read = async file => JSON.parse(await readFile(new URL(file + ".json", dir), "utf8"));
@@ -19,8 +19,8 @@ const references = {
   fdaFlags: [["https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags", /FD1\b.*FD2\b.*FD3\b.*FD4\b/i]]
 };
 
-async function python(name) {
-  const { stdout } = await promisify(execFile)(process.env.PYTHON || "python", ["scripts/" + name], {
+async function python(name, ...args) {
+  const { stdout } = await promisify(execFile)(process.env.PYTHON || "python", ["scripts/" + name, ...args], {
     cwd: new URL("../", import.meta.url), timeout: 240000, maxBuffer: 12000000,
     env: { ...process.env, PYTHONIOENCODING: "utf8" }
   });
@@ -84,7 +84,7 @@ export function exclusionBulletins(data) {
       new Set(data.results.map(d=>d.document_number)).size !== data.count ||
       !data.results.some(d=>d.document_number==="2026-22925")) throw Error("Incomplete USTR notice history");
   return data.results.filter(doc=>doc.document_number!=="2026-22925" &&
-    /china|9903\.88\.(?:69|70)|20\s*\((?:vvv|www)\)/i.test([doc.title,doc.abstract].join(" ")) &&
+    /china|9903\.88\.(?:69|70)|20\s*\((?:vvv|www)\)|notice of product exclusion extensions?|technology transfer,? intellectual property,? and innovation/i.test([doc.title,doc.abstract].join(" ")) &&
     /exclusion|extend|9903\.88\.(?:69|70)|20\s*\((?:vvv|www)\)/i.test([doc.title,doc.abstract].join(" ")))
     .map(doc=>({date:doc.publication_date,title:doc.title,url:doc.html_url}));
 }
@@ -99,6 +99,7 @@ async function review301() {
     if (!res.ok) throw Error("USTR notices returned "+res.status);
     const body = await res.json();
     if (!Number.isInteger(body.count) || !Array.isArray(body.results)) throw Error("Invalid bulletin response");
+    if (page > 1 && body.count !== result.count) throw Error("USTR notice count changed during pagination");
     result.count = body.count;
     result.results.push(...body.results);
     if (result.results.length>=result.count || !body.results.length) break;
@@ -110,7 +111,7 @@ async function review301() {
 }
 
 export function section232Review(data, expectedRelease) {
-  if (!expectedRelease || data?.release !== expectedRelease || data.url !== chapter99Pdf)
+  if (!notePdf(expectedRelease) || data?.release !== expectedRelease || ![chapter99Pdf, notePdf(expectedRelease)].includes(data.url))
     throw Error("Chapter 99 PDF not aligned with HTML release");
   const rows = Object.keys(noteLabels).flatMap(note=>{
     const table = data.tables?.[note];
@@ -129,7 +130,8 @@ export function section232Review(data, expectedRelease) {
     byCode[previous] = before;
     for (const code of current) byCode[code] = find(code);
   }
-  return {release:expectedRelease, url:chapter99Pdf, partial:true, count:rows.length, byCode,
+  // Older read-only monitors use the stable URL as a source identifier.
+  return {release:expectedRelease, url:chapter99Pdf, pdfUrl:data.url, partial:true, count:rows.length, byCode,
     text:expectedRelease + " · 核对第 99 章注释 16(c) 的四组金属清单及 33(g)、38(i) 车辆零件清单，共 " +
       rows.length + " 条列名。仅用于换号复核，未据此调整税率。"};
 }
@@ -155,7 +157,7 @@ export async function updateReview(selected, before = {}, useExisting = false, h
     await check("section232", async () => {
       if (!htsUpdated) throw Error("No verified HTS snapshot for comparison");
       const expected = release || (await read("manifest")).release?.name;
-      return section232Review(await python("section232-note-tables.py"), expected);
+      return section232Review(await python("section232-note-tables.py", "--release", expected), expected);
     });
     const latest = review.checks.section232;
     if (previous?.byCode && !latest.failedAt) {
@@ -258,11 +260,12 @@ export async function updateReview(selected, before = {}, useExisting = false, h
   }
   review.changes = review.changes.slice(0, 20);
   review.verified301Through = VALID_TO;
-  const row = (await read("chapter99")).value.find(r => r.htsno === "9903.88.69");
-  const period = chapter99Period(row);
+  review.chapter99Periods = ustrPeriods((await read("chapter99")).value);
+  // Preserve the legacy fields for readers which only monitor 9903.88.69.
+  const period = review.chapter99Periods["9903.88.69"];
   review.chapter99Through = period?.through || null;
   review.chapter99From = period?.from || null;
-  review.chapter99PeriodAgrees = Boolean(period?.agrees);
+  review.chapter99PeriodAgrees = Object.keys(review.chapter99Periods).every(code => periodAgrees(review.chapter99Periods, code));
   await write("source-review", review);
 }
 

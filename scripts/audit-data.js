@@ -6,7 +6,7 @@ import { mpfSchedule, easternDay } from "../public/fee-schedule.js";
 
 import { diffKeys, policyKeys } from "./official-review.js";
 import { addItaCases } from "../public/adcvd-scope.js";
-import { VALID_TO } from "../public/ustr-301-exclusion-engine.js";
+import { VALID_TO, reviewUstrPeriod, ustrHeadings } from "../public/ustr-301-exclusion-engine.js";
 
 const folder = new URL("../public/data/", import.meta.url);
 const read = name => JSON.parse(readFileSync(new URL(name + ".json", folder), "utf8"));
@@ -129,11 +129,10 @@ const policy = await policyKeys(["hts", "section232", "forcedLaborExemptions"]);
 for (const rows of Object.values(policy)) assert(rows.length && !rows.some(value => /undefined|\[object/.test(value)));
 assert.deepEqual(diffKeys(["a", "a", "b"], ["a", "c"]), {added:["c"], removed:["b"]});
 assert.equal(review.verified301Through, VALID_TO);
-if (review.checks.ustr301?.notices?.length) console.warn("::warning::New USTR exclusion notice to review.");
-if (!review.chapter99PeriodAgrees || review.chapter99Through !== VALID_TO) console.warn("::warning::Chapter 99 differs from the verified exclusion deadline.");
-if (Date.parse(VALID_TO) - Date.parse(easternDay()) <= 30 * 86400000) {
-  console.warn("::warning::Review USTR 9903.88.69 exclusion deadline " + VALID_TO);
-}
+const periodStatus = reviewUstrPeriod(review);
+if (periodStatus.issue) console.warn("::warning::" + periodStatus.issue);
+if (periodStatus.reminder) console.warn("::warning::USTR " + Object.keys(ustrHeadings).join(" / ") +
+  " · " + VALID_TO + " · " + periodStatus.reminder);
 console.log("ITA cases", ita.cases.length, "Annex II rows", review.checks.section122.count);
 const current = mpfSchedule(easternDay());
 if (!current || Date.parse(current.through) - Date.now() < 60 * 86400000) {

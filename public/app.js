@@ -6,7 +6,7 @@ import { scopeRulingFor, caseAlert, instructionFor, subcaseNumber, companyRows, 
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=20261231-16";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, noticesFor, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261231-15";
-import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-18";
+import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20261231-batch18";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20261231-14";
 import {
@@ -43,7 +43,7 @@ import {
   VEHICLE_REMEDY_CHOICE_GROUP
 } from "./vehicle-duty-choice-engine.js?v=20260801-vehicle-choice-1";
 import { getChapterTitle } from "./chapter-titles.js?v=20260729-bilingual-chapters";
-import { reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading, conditionalExclusionFor } from "./ustr-301-exclusion-engine.js?v=20261231-13";
+import { ustrHeadings, periodAgrees, reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading, conditionalExclusionFor } from "./ustr-301-exclusion-engine.js?v=20261231-batch18";
 import { rankHtsSearchCandidates } from "./search-ranking.js?v=20260729-relevance-ranking-1";
 import {
   describeSection232Condition,
@@ -648,9 +648,9 @@ async function init() {
     loadSection122Exclusions(),
     loadDescriptionTranslations()
   ]);
-  setInterval(() => {
-    refreshEstimateDay();
-    loadSyncStatus(true);
+  setInterval(async () => {
+    await refreshEstimateDay();
+    await loadSyncStatus(true);
   }, 60 * 1000);
   window.addEventListener("pageshow", refreshEstimateDay);
   document.addEventListener("visibilitychange", () => {
@@ -664,6 +664,10 @@ async function refreshEstimateDay() {
   const today = easternDay(new Date());
   if (today === state.estimateDay) return;
   state.estimateDay = today;
+  await refreshSelectedEstimate("美东日期已变更");
+}
+
+async function refreshSelectedEstimate(reason) {
   if (state.origin !== "CN") return;
   if (state.visibleRows.length) renderRows(state.visibleRows);
   const row = state.selected;
@@ -674,7 +678,7 @@ async function refreshEstimateDay() {
   await loadAdditionalDuties(row);
   if (request !== state.additionalDutyRequestId || state.selected !== row || manual === null) return;
   els.additionalRate.value = manual;
-  els.calcMessage.textContent += " 美东日期已变更，已保留手动附加税率，请对照新小计核实。";
+  els.calcMessage.textContent += " " + reason + "，已保留手动附加税率，请对照新小计核实。";
   calculate();
 }
 
@@ -682,15 +686,27 @@ function getUstrExclusionContext(row) {
   return {
     originCountry: state.policyRules?.defaultOriginCountry || fallbackPolicyRules.defaultOriginCountry,
     referenceDate: new Date(),
+    periods: state.ustrPeriods,
     productConditions: row ? state.ustrProductConfirmations.get(rowKey(row)) || {} : {}
   };
+}
+
+function chapter99Index(rows) {
+  const index = new Map();
+  for (const row of rows || []) {
+    const code = row.htsno;
+    if (Object.hasOwn(ustrHeadings, code) && index.has(code)) {
+      index.set(code, {...index.get(code), duplicateHeading:true});
+    } else index.set(code, row);
+  }
+  return index;
 }
 
 async function loadUstrExclusionRows(force = false) {
   state.ustrExclusionRows = new Map();
   try {
-    const data = await api(`/api/additional-duties?codes=9903.88.01,9903.88.02,9903.88.03,9903.88.15,9903.88.69${force ? "&refresh=1" : ""}`);
-    state.ustrExclusionRows = new Map((data.value || []).map((row) => [row.htsno, row]));
+    const data = await api(`/api/additional-duties?codes=9903.88.01,9903.88.02,9903.88.03,9903.88.15,9903.88.69,9903.88.70${force ? "&refresh=1" : ""}`);
+    state.ustrExclusionRows = chapter99Index(data.value);
   } catch (error) {
     console.warn(`USTR exclusion headings unavailable: ${error.message}`);
   }
@@ -1059,6 +1075,17 @@ async function loadStatus(force = false) {
   els.syncTime.textContent = `税表全量获取 ${formatTime(data.fetchedAt)}`;
 }
 
+// Keep an explicit conflict across a failed refresh. A notice timeout alone
+// must not change the rate. Refresh the selected item only on evidence changes.
+async function refreshRuleEvidence() {
+  const notes = state.syncSources?.find(s=>s.id==="section232")?.audit?.noteTables;
+  const issues = Object.keys(ustrHeadings).map(code=>reviewUstrPeriod(state.review, Date.now(), code).issue);
+  const key = JSON.stringify([state.ustrPeriods, issues, notes]);
+  if (key === state.ruleEvidenceKey) return;
+  state.ruleEvidenceKey = key;
+  if (state.selected || state.visibleRows.length) await refreshSelectedEstimate("官方核对状态已变更");
+}
+
 async function loadSyncStatus(refresh = false) {
   try {
     const [data, review] = await Promise.all([
@@ -1068,6 +1095,7 @@ async function loadSyncStatus(refresh = false) {
       !refresh && !state.fdaFlags && loadFdaFlags()
     ]);
     state.review = review;
+    if (review) state.ustrPeriods = review.chapter99Periods ?? null;
     let fdaReview = null;
     for (const source of data.sources || []) {
       const check = review?.checks?.[source.id.startsWith("adcvd") ? "adcvd" : source.id === "chinaTariffs301" ? "ustr301" : source.id];
@@ -1082,7 +1110,7 @@ async function loadSyncStatus(refresh = false) {
       if (source.id === "section232" && data.staticMode && source.audit) {
         const noteTables = transferEvidence(check, data.release, Date.now(), source.audit);
         source.audit = review232Transfers(source.audit,noteTables);
-        if (!noteTables) source.reviewIssue = "第 99 章换号待核";
+        source.reviewIssue = noteTables ? "" : "第 99 章换号待核";
       }
       if (source.id === "chinaTariffs301") {
         const status = reviewUstrPeriod(review, Date.now());
@@ -1102,11 +1130,18 @@ async function loadSyncStatus(refresh = false) {
     }
   } catch (error) {
     setFdaReview(null);
+    state.review = null;
+    const source = state.syncSources?.find(s=>s.id==="section232");
+    if (source?.audit) {
+      source.audit = review232Transfers(source.audit,null);
+      renderProductSources(state.selected);
+    }
     renderOfficialReview(null);
     els.syncAutoStatus.textContent = "自动更新：读取失败";
     renderedCards = "";
     els.syncSourceList.innerHTML = `<div class="sync-empty">同步状态读取失败：${escapeHtml(error.message)}</div>`;
   }
+  await refreshRuleEvidence();
 }
 
 async function refreshSyncSource(source) {
@@ -1188,23 +1223,32 @@ function renderFlagSamples(key, check, issue) {
 
 function renderOfficialReview(review) {
   if (!review?.checks) {
+    els.syncAutoStatus.textContent += " · 301 / 232 官方核对记录暂不可用";
     els.reviewStatus.textContent = "官方来源比对记录暂不可用，请复核基础数据。";
     return;
   }
   const labels = { ustr301: "301 · 对华排除延期跟踪", section232: "232 · 第 99 章换号核查", section122: "Section 122 · 后续公告", adcvd: "AD/CVD", epaFlags: "EPA", fdaFlags: "FDA" };
   const rows = Object.entries(labels).map(([key, label]) => {
     const check = review.checks[key];
-    const issue = flagGroups[key] ? state.syncSources.find(s=>s.id===key)?.reviewIssue ?? "源表状态待核" : "";
-    const message = issue ? issue + "。CustomsInfo 标记仅供参考，申报前核对 ACE。" :
+    const source = state.syncSources.find(s=>s.id===key);
+    const issue = flagGroups[key] ? source?.reviewIssue ?? "源表状态待核" : "";
+    const message = key==="section232" && source?.reviewIssue ? "换号比对数据已过期、缺失或版次不符。请查第 99 章原文，旧号税项暂不转用。" :
+      issue ? issue + "。CustomsInfo 标记仅供参考，申报前核对 ACE。" :
       (check?.failedAt && check?.text ? "以下为上次成功记录。 " : "") + (check?.text || "尚无可用比对记录");
-    const notices = (check?.notices || []).filter(n => /^https:\/\/www\.federalregister\.gov\/documents\//.test(n.url))
+    const notices = (Array.isArray(check?.notices) ? check.notices : []).filter(n => n && /^https:\/\/www\.federalregister\.gov\/documents\//.test(n.url))
       .map(n => `<p><a href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(n.date)} · ${escapeHtml(n.title)} ↗</a></p>`).join("");
     const url = key === "section232" ? notePdf(check?.release) : check?.url;
     const safe = /^https:\/\/(?:www\.(?:whitehouse|epa|fda|govinfo|federalregister)|access\.trade|hts\.usitc)\.gov\//.test(url || "");
     return `<div><strong>${label}</strong> · ${check?.failedAt ? "本次获取失败 · " : ""}${escapeHtml(formatTime(check?.checkedAt))}
       <p>${escapeHtml(message)} ${safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}</p>${notices}${renderFlagSamples(key,check,issue)}</div>`;
   });
-  const {through:until,reminder,issue} = reviewUstrPeriod(review,Date.now());
+  const {reminder,issue,stage} = reviewUstrPeriod(review,Date.now());
+  const periods = Object.keys(ustrHeadings).map(code=>{
+    const record = review.chapter99Periods?.[code];
+    const dates = periodAgrees(review.chapter99Periods,code)
+      ? record.from + " 至 " + record.through : "期限待核，暂停自动排除";
+    return `<span><b>${code}</b> ${escapeHtml(dates)}</span>`;
+  }).join("");
   const deadline = [reminder, issue].filter(Boolean).join(" · ");
   if (deadline) els.syncAutoStatus.textContent += " · 301 排除 " + deadline;
   if (review.checks.section122?.notices?.length) els.syncAutoStatus.textContent += " · 122 新公告待核";
@@ -1212,7 +1256,10 @@ function renderOfficialReview(review) {
     `<p>${escapeHtml(change.key)} · ${escapeHtml(formatTime(change.at))} · 新增 ${Number(change.added)}，移除 ${Number(change.removed)}。请复核税率或映射变化。</p>
     <details><summary>查看变更示例</summary>${(change.examples || []).map(item => `<p>${escapeHtml(item)}</p>`).join("")}</details>`);
   els.reviewStatus.innerHTML = `<h3>官方来源核对与变更提醒</h3>
-    <p>9903.88.69 已核实期限至 ${escapeHtml(until)}（美东） · ${escapeHtml(deadline || "尚在已核实期间")}</p>
+    <div class="ustr-deadline" data-stage="${issue ? "review" : stage}">
+      <strong>301 排除条款期间（美东） · ${escapeHtml(deadline || "尚在已核实期间")}</strong>
+      ${periods}<small>商品另需满足原产地、产品范围和入境日期等条件。未核实的延期不计入估算。</small>
+    </div>
     ${changes.join("")}<div class="review-grid">${rows.join("")}</div>`;
 }
 
@@ -1336,10 +1383,10 @@ function renderNoteCoverage(coverage) {
   const url = notePdf(coverage.release);
   if (!url) return "";
   const links = items=>items.map(item=>
-    `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}#page=${Number(item.page)}">${escapeHtml(noteLabels[item.note])} ${escapeHtml(item.number)} · 注 ${escapeHtml(item.note)}（第 ${Number(item.page)} 页）↗</a>`
+    `<a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}#page=${Number(item.page)}">${escapeHtml(noteLabels[item.note])} ${escapeHtml(item.number)}（${item.number.replaceAll(".","").length} 位）<span class="note-page">注 ${escapeHtml(item.note)} 第 ${Number(item.page)} 页 ↗</span></a>`
   ).join("、");
   const present = coverage.present.length
-    ? `新号或上级子目列名于${links(coverage.present)}。需核实商品材质或用途。`
+    ? `${coverage.level==="exact" ? "十位号列名" : "仅上级税目列名"} · ${links(coverage.present)}。需核实商品材质或用途。`
     : "所核六组清单未找到新号或其上级子目，不能据此认定豁免。";
   const missing = coverage.missing.length ? `<br>旧号另见${links(coverage.missing)}，新号适用范围待核。` : "";
   return `<br>${present}${missing}`;
@@ -1398,15 +1445,25 @@ function renderAuditDetails(audit) {
       <br>${escapeHtml(r.date)}${elapsed}<br>十位号 ${Number(r.exact)} · 八位提示 ${Number(r.broad)} · 未列 ${Number(r.missing)}</p>`;
   });
   if (audit.pending232?.length) {
-    const names = ids=>[...new Set(ids.map(id=>noteLabels[id]))].join("、");
+    const levels = {exact:"十位号列名",parent:"仅上级税目列名",unlisted:"所核六组清单未列",unavailable:"比对不可用"};
+    const counts = Object.entries(levels).map(([level,label])=>{
+      const n = audit.pending232.filter(item=>item.level===level).length;
+      return n ? label+" "+n+" 个" : "";
+    }).filter(Boolean).join(" · ");
     sections.push("<p>232 换号待核 · "+new Set(audit.pending232.flatMap(s=>s.previous)).size+
-      " 个旧号，涉及 "+audit.pending232.length+" 个不同的现行号。旧号税项未自动转用。</p>");
+      " 个旧号，涉及 "+audit.pending232.length+" 个不同的现行号。旧号税项未自动转用。<br>"+counts+"</p>");
     group("按现行税号查看清单差异",audit.pending232,item=>{
-      const missing = item.missing.length ? "原列名待核 · "+names(item.missing) : "本地税项对应关系待核";
-      const message = !audit.noteTables ? "第 99 章比对记录缺失、超时或版本不一致，请复核原文。" :
-        (item.present.length ? "新号或上级子目列名 · "+names(item.present)+"。 " : "")+missing;
-      return "<p><b>"+escapeHtml(formatStaticHtsDigits(item.code))+"</b> · 旧号 "+
-        escapeHtml(item.previous.join(" / "))+"<br>"+escapeHtml(message)+"</p>";
+      const guides = item.previous.map(splitGuide).filter(Boolean);
+      const pages = [...new Map(guides.map(g=>[g.url,g])).values()].map(g=>
+        `<a href="${escapeHtml(g.url)}" target="_blank" rel="noopener noreferrer">换号表第 ${Number(g.page)} 页 ↗</a>`);
+      const refs = item.previous.map(old=>compareNoteCoverage(audit.noteTables,old,item.code));
+      // A current number can come from several old numbers. Show every
+      // distinct predecessor citation, but the current citations only once.
+      const details = refs.every(Boolean) ? renderNoteCoverage({...refs[0],
+        missing:[...new Map(refs.flatMap(r=>r.missing).map(v=>[[v.note,v.number,v.page].join("/"),v])).values()]
+      }) : "<br>第 99 章比对记录缺失、超时或版本不一致，请复核原文。";
+      return '<p class="transfer-review"><b>'+escapeHtml(formatStaticHtsDigits(item.code))+"</b> · "+
+        pages.join("、")+"<br>旧号 "+escapeHtml(item.previous.join(" / "))+details+"</p>";
     });
   }
   if (audit.categories?.length) {
@@ -3162,7 +3219,7 @@ async function loadAdditionalDuties(row) {
       return;
     }
 
-    const rowsByCode = new Map((data.value || []).map((item) => [item.htsno, item]));
+    const rowsByCode = chapter99Index(data.value);
     rules = applyChapter99ExclusionRules(rules, rowsByCode, row, getUstrExclusionContext(row));
 
     let additionalRate = 0;
@@ -3226,18 +3283,20 @@ async function loadAdditionalDuties(row) {
     if (transfer232.length) {
       const unresolved = [...new Set(transfer232.flatMap(entry=>entry.coverage?.missing.map(v=>noteLabels[v.note]) || []))];
       const listed = [...new Set(transfer232.flatMap(entry=>entry.coverage?.present.map(v=>noteLabels[v.note]) || []))];
+      const level = transfer232[0].coverage?.level;
       els.surchargeBreakdown.textContent += " · 232 换号待核，" +
-        (listed.length ? "新号或上级子目另列"+listed.join("、")+"，需核对适用条件。" : "") +
-        (transfer232.some(entry=>!entry.coverage) ? "第 99 章比对暂不可用。" : "") +
+        (listed.length ? (level==="exact" ? "十位号列名" : "仅上级税目列名")+listed.join("、")+"，需核对适用条件。" :
+          level==="unlisted" ? "所核六组清单未列新号或上级税目，不能据此认定豁免。" : "第 99 章比对暂不可用。") +
         "小计未沿用旧号" +
         (unresolved.length ? "的" + unresolved.join("、") : "") + "加征。";
     }
     const periodWarning = rules.find(rule=>rule.ustrReview);
     const pendingProduct = rules.find(rule=>rule.ustrProductCondition?.available && !rule.exclusionApplies);
     if (excludedRules.length || pendingProduct) {
-      const {reminder,issue} = reviewUstrPeriod(state.review,Date.now());
+      const heading = (excludedRules[0] || pendingProduct).exemptionCode;
+      const {reminder,issue} = reviewUstrPeriod(state.review,Date.now(),heading);
       if (reminder) els.surchargeBreakdown.textContent += " · 301 排除" + reminder;
-      if (state.review && issue) els.surchargeBreakdown.textContent += " · " + issue + "，请核对最新公告";
+      if (issue) els.surchargeBreakdown.textContent += " · " + issue + "，请核对最新公告";
     }
     if (periodWarning) els.surchargeBreakdown.textContent += " · " + periodWarning.exemptionCode +
       " " + periodWarning.ustrReview + "保留基础加征项。";

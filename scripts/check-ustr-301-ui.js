@@ -74,6 +74,8 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
       if (fixture.unavailable?.includes(file)) return {ok:false,status:404};
       if (fixture.httpError) return {ok:false,status:fixture.httpError};
       const snapshot = JSON.parse(readFileSync(new URL(`../public/data/${file}`, import.meta.url), "utf8"));
+      if (file==="source-review.json") fixture.editReview?.(snapshot);
+      if (file==="chapter99.json" && fixture.duplicate) snapshot.value.push(snapshot.value.find(r=>r.htsno===fixture.duplicate));
       if (file==="cbp-status.json" && fixture.cbpIssue) {
         if (fixture.cbpIssue==="offline") return {ok:false,status:503};
         Object.assign(snapshot.cases["C-570-915"],{status:fixture.cbpIssue,related:"1234567"});
@@ -314,6 +316,10 @@ if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
   assert.match(text,/钢衍生品 8479\.90\.95/);
   assert.match(text,/hts\.usitc\.gov\/reststop\/file\?release=\d{4}HTSRev\d+&amp;filename=Chapter%2099#page=\d+/);
   assert.match(cards,/钢衍生品 8479\.90\.95/);
+  const currentList=cards.split("按现行税号查看清单差异")[1].split("</details>")[0];
+  assert.match(currentList,/换号表第 61 页/);
+  assert.match(currentList,/仅上级税目列名.*钢衍生品 8479\.90\.95/s);
+  assert.match(currentList,/Chapter%2099#page=\d+/);
   const subtotal = itaPage.els.surchargeRate.textContent;
   const original = audit232.noteTables;
   audit232.noteTables = null;
@@ -694,6 +700,60 @@ assert.equal(override.page.els.additionalRate.value,"18");
 assert.match(override.page.els.calcMessage.textContent,/手动附加税率/);
 assert.equal(override.page.els.surchargeRate.textContent,"37.5%");
 
+// Use a day inside the verified window even when a later snapshot is replayed.
+const live = await openPage({date:"2027-01-02T05:00:00Z"});
+await live.page.loadSyncStatus();
+const currentProduct = await selectHts(live.page,"3923210095");
+assertExcluded(live.page,currentProduct);
+const liveEls = live.page.els;
+assert.match(liveEls.reviewStatus.innerHTML,/9903\.88\.69.*2024-06-15.*9903\.88\.70.*2024-01-01/);
+live.fixture.editReview=r=>{ delete r.chapter99Periods["9903.88.70"]; };
+await live.page.loadSyncStatus(true);
+assertExcluded(live.page,currentProduct);
+assert.match(liveEls.reviewStatus.innerHTML,/9903\.88\.70<\/b> 期限待核/);
+assert.doesNotMatch(liveEls.surchargeBreakdown.textContent,/9903\.88\.70/);
+const unchanged = live.page.state.additionalDutyRequestId;
+await live.page.loadSyncStatus(true);
+assert.equal(live.page.state.additionalDutyRequestId,unchanged);
+live.fixture.editReview=r=>{ r.chapter99Periods["9903.88.69"].through="2027-01-15"; };
+liveEls.additionalRate.value="18";
+await live.page.loadSyncStatus(true);
+assert.match(liveEls.surchargeBreakdown.textContent,/保留基础加征项/);
+assert.equal(liveEls.surchargeRate.textContent,"37.5%");
+assert.equal(liveEls.additionalRate.value,"18");
+assert.match(liveEls.calcMessage.textContent,/已保留手动附加税率/);
+live.fixture.unavailable=["source-review.json"];
+await live.page.loadSyncStatus(true);
+assert.equal(liveEls.surchargeRate.textContent,"37.5%");
+live.fixture.unavailable=[];
+delete live.fixture.editReview;
+await live.page.loadSyncStatus(true);
+assert.equal(liveEls.surchargeRate.textContent,"12.5%");
+assert.equal(liveEls.additionalRate.value,"18");
+const duplicatePage=await openPage();
+duplicatePage.fixture.duplicate="9903.88.69";
+await duplicatePage.page.loadUstrExclusionRows(true);
+await selectHts(duplicatePage.page,"3923210095");
+assert.equal(duplicatePage.page.els.surchargeRate.textContent,"37.5%");
+assert.match(duplicatePage.page.els.surchargeBreakdown.textContent,/保留基础加征项/);
+const notesPage=await openPage({date:sourceReview.checks.section232.checkedAt});
+await notesPage.page.loadSyncStatus();
+const initiallyPending=()=>notesPage.page.state.syncSources.find(s=>s.id==="section232").audit.pending232;
+if (initiallyPending()?.some(item=>item.code==="8479909510" && item.level==="parent")) {
+  await selectHts(notesPage.page,"8479909510");
+  const initialCount=initiallyPending().length;
+  const amount=notesPage.page.els.surchargeRate.textContent;
+  notesPage.fixture.editReview=r=>{r.checks.section232.release="mismatch";};
+  await notesPage.page.loadSyncStatus(true);
+  assert.ok(initiallyPending().every(row=>row.level==="unavailable"));
+  assert.match(notesPage.page.els.surchargeBreakdown.textContent,/第 99 章比对暂不可用/);
+  assert.equal(notesPage.page.els.surchargeRate.textContent,amount);
+  delete notesPage.fixture.editReview;
+  await notesPage.page.loadSyncStatus(true);
+  assert.equal(initiallyPending().length,initialCount);
+  assert.match(notesPage.page.els.surchargeBreakdown.textContent,/仅上级税目列名/);
+  assert.equal(notesPage.page.els.surchargeRate.textContent,amount);
+}
 const renumber = await openPage();
 for (const [previous,first,second] of [
   ["3921.19.0000","3921190010","3921190090"],

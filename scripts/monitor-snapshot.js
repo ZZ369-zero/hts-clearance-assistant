@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chapterIssues, intervals } from "./monitor-health.js";
-import { chapter99Period, reviewUstrPeriod } from "../public/ustr-301-exclusion-engine.js";
+import { ustrPeriods, periodAgrees, reviewUstrPeriod } from "../public/ustr-301-exclusion-engine.js";
 import { flagReviewIssue } from "../public/flag-evidence.js";
 import { transferEvidence } from "../public/hts-transfers.js";
 import { cbpSummary } from "../public/cbp-watch.js";
@@ -104,17 +104,22 @@ export function verifySnapshot(m, read, now) {
     if (!isDeepStrictEqual(checks[id].flagLists,m.integrity?.[id]?.flagLists))
       problems.push(id+" 税号统计与源表不一致");
   }
-  if (!transferEvidence(review.checks?.section232, m.release?.name, now, checks.section232))
-    problems.push("Section 232 第 99 章换号核查失败、版本不符或已过期");
+  const issue232 = transferIssue(review, m, now, checks.section232);
+  if (issue232) problems.push(issue232);
   return problems;
+}
+
+function transferIssue(review, manifest, now, audit=manifest.integrity?.section232) {
+  return audit && transferEvidence(review?.checks?.section232, manifest.release?.name, now, audit)
+    ? "" : "Section 232 第 99 章换号核查失败、版本不符或已过期";
 }
 
 export function checkDeadlines(review, chapter99, now) {
   const {issue,reminder,through} = reviewUstrPeriod(review,now);
   const problems = issue ? [issue] : [];
-  for (const code of ["9903.88.69","9903.88.70"]) {
-    const rows = chapter99?.value?.filter(r=>r.htsno===code) || [];
-    if (rows.length!==1 || !chapter99Period(rows[0])?.agrees)
+  const periods = ustrPeriods(chapter99?.value);
+  for (const code of Object.keys(periods)) {
+    if (!periodAgrees(periods,code))
       problems.push(code+" 第 99 章原文与核实期限不一致");
   }
   // The known expiry alone is not a data outage. A failed check, conflicting
@@ -152,6 +157,8 @@ export async function checkPublished({io, manifest, now, runtime, baseline, deep
     } catch (e) { problems.cbpProbe="CBP 状态读取失败 "+e.message; }
     try {
       const review = await io.file("source-review");
+      const issue232 = transferIssue(review, manifest, now);
+      if (issue232) problems.section232 = issue232;
       const status = checkDeadlines(review,read("chapter99"),now);
       if (status.problems.length) problems.deadline = status.problems.join("、");
       reminder = status.reminder;

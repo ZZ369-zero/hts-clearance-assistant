@@ -5,6 +5,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import urlopen
 
 from pypdf import PdfReader
@@ -80,15 +81,32 @@ def parse(pdf):
     return {"release": rev[2] + "HTSRev" + rev[1], "url": URL, "tables": tables}
 
 
+def download(release):
+    if release and not re.fullmatch(r"[0-9]{4}HTSRev[0-9]+", release):
+        raise ValueError("Unrecognized HTS release")
+    # A moving alias may time out or advance between the index and the PDF.
+    pinned = URL.replace("currentRelease", release) if release else URL
+    for url in dict.fromkeys((pinned, URL)):
+        try:
+            with urlopen(url, timeout=45) as response:
+                return response.read(40_000_001), url
+        except (URLError, TimeoutError):
+            if url == URL:
+                raise
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--pdf", type=Path, help="Replay a saved USITC Chapter 99 PDF offline")
-    path = parser.parse_args().pdf
-    if path:
-        data = path.read_bytes()
+    parser.add_argument("--release", help="Match the verified HTS index edition")
+    args = parser.parse_args()
+    if args.pdf:
+        data, url = args.pdf.read_bytes(), URL
     else:
-        with urlopen(URL, timeout=35) as response:
-            data = response.read(40_000_001)
+        data, url = download(args.release)
     if not data.startswith(b"%PDF") or len(data) > 40_000_000:
         raise ValueError("Invalid Chapter 99 PDF response")
-    print(json.dumps(parse(PdfReader(io.BytesIO(data)))))
+    result = parse(PdfReader(io.BytesIO(data)))
+    if args.release and result["release"] != args.release:
+        raise ValueError("Chapter 99 PDF does not match the HTS index edition")
+    print(json.dumps({**result, "url": url}))

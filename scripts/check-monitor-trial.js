@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chapterIssues, intervals } from "./monitor-health.js";
+import { reviewUstrPeriod } from "../public/ustr-301-exclusion-engine.js";
 import { instructions } from "../public/cbp-instructions.js";
 import { checkPublished, checkDeadlines, changes, rates, verifySnapshot } from "./monitor-snapshot.js";
 import { cycle, duration, period, due } from "./monitor-cycle.js";
@@ -105,7 +106,19 @@ for (const [stamp,label] of [["2027-01-03T05:00:00Z","距截止 6 天"],["2027-0
   assert.deepEqual(result.problems,[]);
   assert.ok(result.reminder.includes(label));
 }
+for (const [date,stage] of [["01","upcoming"],["02","week"],["06","urgent"],["08","tomorrow"],["09","today"],["10","expired"]]) {
+  const time=Date.parse("2027-01-"+date+"T05:00:00Z");
+  assert.equal(reviewUstrPeriod(record(time),time).stage,stage);
+}
+for (const code of ["9903.88.69","9903.88.70"]) {
+  const incomplete=structuredClone(record(start));
+  delete incomplete.chapter99Periods[code];
+  const result=checkDeadlines(incomplete,chapter,start);
+  assert.equal(result.problems.length,1);
+  assert.ok(result.problems[0].includes(code));
+}
 const reviewData = record(start);
+reviewData.checks.section232 = {...notices.checks.section232,checkedAt:at(0)};
 assert.match(schedule,/npm run monitor:cbp/);
 assert.ok(schedule.indexOf("npm run monitor:cbp")<schedule.indexOf("name: Export static data"));
 const verifiedAt=m.generatedAt.replace(/\.\d{3}Z$/,"Z");
@@ -120,6 +133,13 @@ inactive.cases["A-570-016"].status="inactive";
 assert.match((await daily(read,inactive)).problems.cbp,/A-570-016.*停用/);
 const success=await daily(async n=>n==="source-review"?reviewData:read(n));
 assert.deepEqual(success.problems,{});
+for (const patch of [{checkedAt:at(840)},{release:"wrong"},{failedAt:at(0)},{byCode:{}}]) {
+  const stale=structuredClone(reviewData);
+  Object.assign(stale.checks.section232,patch);
+  const faulty=await daily(n=>n==="source-review"?stale:read(n));
+  assert.deepEqual(Object.keys(faulty.problems),["section232"]);
+  assert.equal(faulty.reminder,success.reminder);
+}
 const broken=await daily(async n=>{ if(n==="source-review") throw Error("offline"); return read(n); });
 assert.match(broken.problems.deadlineProbe,/offline/);
 for (const patch of [{count:0},{checkedAt:at(-3)},{checkedAt:at(840)},{failedAt:at(0)},{notices:[{}]}]) {
