@@ -1,4 +1,4 @@
-import { instructions } from "./cbp-instructions.js?v=20261231-11";
+import { instructions } from "./cbp-instructions.js?v=20261231-14";
 
 const hour=3600000;
 const reasons = {
@@ -27,7 +27,8 @@ export function checkInstruction(id, monitor, now=Date.now()) {
   else if (item.revision!==pin.revision || item.message!==pin.number) status="mismatch";
   else if (item.status!=="ok") {
     status=["inactive","missing","newer","changed"].includes(item.status) ? item.status : "unavailable";
-    if (status==="newer" && /^\d{7}$/.test(item.related)) result.related=String(item.related);
+    if ((status==="newer" || (pin.scopeRuling && item.related===pin.scopeRuling.number)) &&
+        /^\d{7}$/.test(item.related)) result.related=String(item.related);
     if (item.retryFailed===true) result.retryFailed=true;
   } else if (verified!==attempted) status="unavailable";
   else status=now-verified>=36*hour ? "stale" : now-verified>=18*hour ? "due" : "ok";
@@ -35,7 +36,8 @@ export function checkInstruction(id, monitor, now=Date.now()) {
     result.verifiedAt=item.verifiedAt;
   result.status=status;
   result.blocked=!["ok","due"].includes(status);
-  if (status!=="ok") result.reason=reasons[status] + (result.related ? "（消息 "+result.related+"）" : "") +
+  if (status!=="ok") result.reason=(result.related && result.related===pin.scopeRuling?.number ?
+    "关联范围裁定待复核" : reasons[status]) + (result.related ? "（消息 "+result.related+"）" : "") +
     (result.retryFailed ? "，本轮复查未完成" : "");
   return result;
 }

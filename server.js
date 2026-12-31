@@ -1,3 +1,4 @@
+import { caseSources } from "./public/adcvd-index.js";
 import { addItaCases, withAdCvdScopeUpdates } from "./public/adcvd-scope.js";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -1748,26 +1749,28 @@ async function handleApi(req, res, url) {
 
     const force = url.searchParams.get("refresh") === "1";
     const [data, official] = await Promise.all([
-      loadAdCvdData(force),
+      loadAdCvdData(force).catch(() => null),
       loadAdCvdOfficialStatus(force).catch((error) => ({ error: error.message, officialUrl: ADCVD_OFFICIAL_URL }))
     ]);
     const ita = await readFile(path.join(publicDir, "data", "ita-cases.json"), "utf8")
       .then(JSON.parse).catch(() => null);
     if (ita) ita.cbpStatus = await readFile(path.join(publicDir, "data", "cbp-status.json"), "utf8")
       .then(JSON.parse).catch(() => null);
-    const matches = addItaCases(hts, findAdCvdMatches(hts, data), ita);
+    const availability = caseSources(data,ita);
+    const local = availability.localUnavailable ? [] : findAdCvdMatches(hts,data);
+    const matches = addItaCases(hts, local, availability.itaUnavailable ? null : ita);
     sendJson(res, 200, {
       hts,
       count: matches.length,
-      itaUnavailable: !ita?.cases?.length,
+      ...availability,
       source: {
         name: "中国输美 AD/CVD HTS CODE 整理",
         csvPath: ADCVD_CSV_PATH,
         workbookPath: ADCVD_SOURCE_XLSX_PATH,
         officialUrl: ADCVD_OFFICIAL_URL,
         official,
-        updatedAt: data.updatedAt,
-        fetchedAt: data.fetchedAt
+        updatedAt: data?.updatedAt,
+        fetchedAt: data?.fetchedAt
       },
       value: matches
     });

@@ -1,5 +1,6 @@
+import { scopeEvidence } from "./adcvd-evidence.js?v=20261230-4";
 // The case index exposes evidence references only, never an applicable rate.
-import { caseAlert, companyRows, tableFor, subcaseNumber, instructionFor, depositReview, depositProductName } from "./deposit-review.js?v=20261231-11";
+import { scopeRulingFor, caseAlert, companyRows, tableFor, subcaseNumber, instructionFor, depositReview, depositProductName } from "./deposit-review.js?v=20261231-14";
 import { noticeFor, dispositionFor } from "./notice-hts.js?v=20261231-7";
 
 const docket = /^[AC]-570-\d{3}$/;
@@ -63,6 +64,9 @@ export function buildCaseIndex(local,ita,searchRows) {
     const transfer=ita.discoveryError ? null : reviewedTruckCover(r);
     const exact=unique((r?.codes||[]).filter(n=>active.has(n)));
     const prefixes=unique((r?.prefixes||[]).filter(n=>active8.has(n)));
+    const reviewed=unique((r?.scope?.references||[]).filter(n=>active.has(n) && scopeEvidence(r,n)));
+    const scope=reviewed.filter(n=>scopeEvidence(r,n).type==="scope");
+    const exclusions=reviewed.filter(n=>scopeEvidence(r,n).type==="exclusion");
     const supplement=unique((appendix?.codes||[]).filter(n=>active.has(n)));
     const hints=transfer && active.has(transfer.matchedHtsDigits) ? [transfer.matchedHtsDigits] : [];
     const raw=unique([...(r?.unparsedNumbers||[]),...(r?.codes||[]).filter(n=>!active.has(n)),
@@ -73,12 +77,12 @@ export function buildCaseIndex(local,ita,searchRows) {
     const refs=unique(base?.codes||[]);
     const retiredLocal=refs.filter(n=>!current.has(n));
     const stage=disposition?.title || transfer?.notice.stage || appendix?.stage || "";
-    rows.push({id,subject,exact,prefixes,supplement,hints,raw,refs,retiredLocal,stage,
+    rows.push({id,subject,exact,prefixes,scope,exclusions,supplement,hints,raw,refs,retiredLocal,stage,
       official:"https://beta.trade.gov/adcvd?adcvdcase="+id,
       deposit:depositReview(r,ita,latestReference(r)),
       reference:latestReference(r), scopeUrl:disposition?.url || transfer?.notice.url || appendix?.url,
       retained:!!r?.retained, missingPage:!r, noHts:!!r?.noHts, historical:!!disposition,
-      checked:r?.checkedAt?.slice(0,10), search:[id,subject,...refs,...exact,...prefixes,...supplement,...hints,...raw]
+      checked:r?.checkedAt?.slice(0,10), search:[id,subject,...refs,...exact,...prefixes,...reviewed,...supplement,...hints,...raw]
         .join(" ").replace(/[.]/g,"").toLowerCase()});
   }
   return rows;
@@ -96,7 +100,7 @@ export function filterCaseIndex(rows,input,company="") {
       return !!tableFor(r.deposit)?.rows.some(row=>row.caseId===subcase);
     }
     if (company.trim() && !alert && !companyRows(r.deposit,company).length) return false;
-    if (q && instructionFor(r.deposit)?.number===q) return true;
+    if (q && (instructionFor(r.deposit)?.number===q || scopeRulingFor(r.deposit)?.number===q)) return true;
     return exact ? r.id.toLowerCase()===q : r.search.includes(q) ||
       (/^\d{10}$/.test(q) && r.prefixes.includes(q.slice(0,8)));
   });

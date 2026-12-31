@@ -16,7 +16,7 @@ const references = {
     ["https://www.epa.gov/importing-vehicles-and-engines", /vehicle/i],
     ["https://www.epa.gov/compliance/importing-and-exporting-pesticides-and-devices", /pesticide/i]
   ],
-  fdaFlags: [["https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags", /FD1.*FD4/i]]
+  fdaFlags: [["https://www.fda.gov/industry/import-basics/harmonized-tariff-schedule-and-fd-flags", /FD1\b.*FD2\b.*FD3\b.*FD4\b/i]]
 };
 
 async function python(name) {
@@ -29,7 +29,8 @@ async function python(name) {
 
 async function guidance([url, expected]) {
   const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw Error(String(response.status));
+  if (!response.ok || new URL(response.url).origin !== new URL(url).origin)
+    throw Error("Unexpected agency response "+response.status);
   const body = (await response.text()).match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || "";
   const text = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   if (text.length < 300 || !expected.test(text)) throw Error("unexpected reference page");
@@ -237,7 +238,7 @@ export async function updateReview(selected, before = {}, useExisting = false, h
       const cbp = await compareBulletins(key,data,active);
       const matches = cbp.samples.filter(r=>r.status==="agrees").length;
       const comparison = key==="fdaFlags" ? "CBP 公告抽查 " + cbp.samples.length + " 个十位税号，其中 " +
-        matches + " 个与现行税号和源表标记一致。" : "CBP 公告只核对 EPA 标记类别，不提供逐号确认。";
+        matches + " 个与现行税号和源表标记一致。" : "CBP 公告仅核对 EPA 类别及标记变更数量，未逐号确认。";
       const changed = sources.some(item => prior.sources?.some(a => a.url === item.url && a.digest !== item.digest));
       const changedAt = changed ? now : prior.changedAt;
       return { ...cbp, sources, fallback, changedAt, url: sources[0].url, partial: true,

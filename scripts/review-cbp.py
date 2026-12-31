@@ -52,6 +52,43 @@ def revision(pin):
     return hashlib.sha256(json.dumps(pin, sort_keys=True).encode()).hexdigest()[:20]
 
 
+ALUMINUM = {"A-570-967", "C-570-968"}
+
+
+def linked_scope(directory, docket, pin, listings):
+    """Only this reviewed joint scope ruling may coexist with the earlier deposit instructions."""
+    rule = pin.get("scopeRuling")
+    if docket not in ALUMINUM:
+        check(rule is None, docket + " unreviewed follow-up")
+        return None
+    check(rule and (rule["message"], rule["imn"], rule["sent"]) == ("6296403", "95519", "2026-10-23"),
+          docket + " missing scope reference")
+    rows = [x for x in listings if str(x["messageNumber"]) == rule["message"]]
+    if len(rows) != 1:
+        raise InstructionIssue("missing", docket + " joint scope ruling missing or duplicated", rule["message"])
+    item = rows[0]
+    if item["status"] == "Inactive":
+        raise InstructionIssue("inactive", docket + " inactive scope ruling", rule["message"])
+    keys = ["A570967", "C570968"]
+    if not (item["publicIndicator"] == "Y" and item["status"] == "Active"
+            and str(item["imn"]) == rule["imn"] and item["subtype"] == "SCOINQ"
+            and item["type"] == "CD-Cash Deposit" and date(item["messageDate"]) == rule["sent"]
+            and sorted(re.split(r";\s*", item["caseNumber"])) == keys):
+        raise InstructionIssue("changed", docket + " inconsistent joint scope listing", rule["message"])
+    result = read(directory / ("m" + rule["message"] + ".json"))
+    h = result["header"]
+    if h["inactiveDate"] or h["statusDesc"] == "Inactive":
+        raise InstructionIssue("inactive", docket + " inactive scope header", rule["message"])
+    if not (h["accessType"] == "Public" and h["statusDesc"] == "Active" and h["statusCode"] == "AC"
+            and not h["correctionMessage"] and sorted(h["caseNumberList"]) == keys
+            and h["category"] == "AD and CVD" and h["subtype"] == "SCO INQ-Scope Inquiry"
+            and h["effectiveDate"] == h["frDate"] == h["frCite"] == ""
+            and all(h[field] == item[field] for field in ("imn", "messageNumber", "messageDate", "type"))
+            and hashlib.sha256(" ".join(result["text"].split()).encode()).hexdigest() == rule["digest"]):
+        raise InstructionIssue("changed", docket + " scope ruling changed", rule["message"])
+    return item
+
+
 def validate(directory, docket, pin):
     search = read(directory / (docket + ".json"))
     listings = search["resultData"]
@@ -72,7 +109,9 @@ def validate(directory, docket, pin):
                 and (docket, x["messageNumber"], x["type"]) != ("C-570-189", "6302408", "INF-Informational")]
     if item not in relevant:
         raise InstructionIssue("missing", f"{docket} missing active public message")
-    others = [x for x in relevant if date(x["messageDate"]) >= date(item["messageDate"]) and x != item]
+    scope = linked_scope(directory, docket, pin, listings)
+    others = [x for x in relevant if date(x["messageDate"]) >= date(item["messageDate"])
+              and x != item and x is not scope]
     if others:
         recent = max(others, key=lambda x: (date(x["messageDate"]), str(x["messageNumber"])))
         raise InstructionIssue("newer", f"{docket} later or same-day instructions require review",
@@ -105,6 +144,14 @@ def parse_rows(docket, text):
               "Case Number: A-570-219-000\nThird-Country Case Number: A-122-219-000\nCash Deposit Rate: 129.73"
               in "\n".join(lines) and "Exporter: China-Wide Entity" in lines, docket)
         return [{"caseId": "A-570-219-000", "percent": "129.73", "group": "China-wide Entity"}]
+    if docket == "A-570-967":
+        # 6237401 maps exactly the 18 named exporters to -000. It does not
+        # deactivate prior subcases or identify any particular producer.
+        people = [line.split(":", 1)[1].strip() for line in lines if line.startswith("Exporter:")]
+        check(len(people) == len(set(people)) == 18 and
+              "Case number:  A-570-967-000\nCash deposit rate: 86.01%" in "\n".join(lines) and
+              "entries of subject merchandise from these exporters should be entered under A-570-967-000." in text, docket)
+        return [{"caseId": "A-570-967-000", "exporter": name, "percent": "86.01"} for name in people]
     rows = []
     for i, line in enumerate(lines):
         case = NUMBER.fullmatch(line)
@@ -155,6 +202,11 @@ def parse_rows(docket, text):
                    "group": "China-wide Entity" if docket.startswith("A") else "All Others"}
         if any(k in row for k in ("company", "exporter", "group")):
             rows.append(row)
+    if docket == "C-570-968":
+        check([row["caseId"] for row in rows] == [docket + "-" + str(n) for n in range(159, 165)] and
+              all(row["percent"] == "164.29" and row["company"] for row in rows), docket)
+        for row in rows:
+            row.update(adverse=True, producerOrExporter=True)
     if docket in {"A-570-016", "A-570-890"}:
         for retired, name in re.findall(r"(" + docket + r"-\d{3}) \(([^()]*)\)", text):
             exact = [r for r in rows if r["exporter"] == name]
@@ -198,6 +250,15 @@ def verify_notice(directory, docket, pin, rows, fetch):
     # instructions associate a specific deposit amount with a company number.
     figures = set(re.findall(r"\b\d+\.\d\d\b", " ".join(root.itertext())))
     check(all(r["percent"] in figures for r in rows), docket + " rate not in reviewed notice")
+    if docket == "A-570-967":
+        names = [" ".join("".join(n.itertext()).split()) for n in root.findall(".//EXTRACT/FP")]
+        expected = [str(i) + ". " + row["exporter"] for i, row in enumerate(rows, 1)]
+        check(names[-18:] == expected and "Part of the China-Wide Entity" in " ".join(root.itertext()), docket)
+    if docket == "C-570-968":
+        table = [[" ".join("".join(c.itertext()).split()) for c in row.findall("ENT")]
+                 for row in root.findall(".//GPOTABLE//ROW")]
+        check(table == [[row["company"], "* " + row["percent"]] for row in rows] and
+              "Rate based on facts available with adverse inferences." in " ".join(root.itertext()), docket)
     if fetch:
         filename.write_text(xml, encoding="utf8")
 
@@ -206,13 +267,17 @@ def build(directory, fetch=False):
     evidence, additions = {}, {}
     tables = commerce_tables()
     pins = read(PINS)
-    check(len(pins) == 54 and set(tables).issubset(pins), "missing reviewed docket")
+    check(len(pins) == 56 and set(tables).issubset(pins) and ALUMINUM.issubset(pins), "missing reviewed docket")
+    check(pins["C-570-968"]["scopeRuling"] == pins["A-570-967"]["scopeRuling"], "inconsistent joint scope ruling")
     for docket, pin in pins.items():
         if docket in tables:
             table = tables[docket]
             ref = table.get("followUp") or table.get("amendment") or table["source"]
             check((ref["number"], ref["date"]) == (pin["notice"], pin["date"]), docket)
         info, body = validate(directory, docket, pin)
+        if docket in ALUMINUM:
+            scope = pin["scopeRuling"]
+            info["scopeRuling"] = {"number": scope["message"], "imn": scope["imn"], "sent": scope["sent"]}
         evidence[docket] = info
         if docket == "C-570-221":
             check("discontinue the suspension of liquidation" in body and info["effective"] == "2026-11-27", docket)
@@ -228,7 +293,7 @@ def build(directory, fetch=False):
             check(len(set(ids)) == len(ids) and len(set(map(identity, rows))) == len(rows), docket + " duplicates")
             expected = len(re.findall(r"(?im)^ *case numbers?\s*:", body))
             expected += {"A-570-016": 2, "A-570-106": 5, "A-570-117": 6,
-                         "A-570-890": 10, "C-570-107": -1}.get(docket, 0)
+                         "A-570-890": 10, "A-570-967": 17, "C-570-107": -1}.get(docket, 0)
             check(len(rows) == expected, docket + " partial results")
             verify_notice(directory, docket, pin, rows, fetch)
             additions[docket] = {"product": pin["product"], "scope": pin["scope"],

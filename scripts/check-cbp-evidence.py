@@ -76,6 +76,49 @@ class InstructionTests(unittest.TestCase):
             self.assertEqual(restored["cases"][key]["status"], "ok")
             self.assertEqual(restored["cases"][key]["verifiedAt"], restored["attemptedAt"])
 
+    def test_linked_scope_requires_public_header_body_and_listing(self):
+        body = "test only scope"
+        scope = dict(imn="95519", message="6296403", sent="2026-10-23",
+                     digest=hashlib.sha256(body.encode()).hexdigest())
+        pin = {**self.pin, "scopeRuling": scope, "sent": "2026-08-21", "date": "2026-08-11", "effective": "2026-08-11"}
+        item = dict(imn="95519", messageNumber="6296403", messageDate="10/23/2026",
+                    caseNumber="A570967; C570968", publicIndicator="Y", status="Active",
+                    type="CD-Cash Deposit", subtype="SCOINQ")
+        header = dict(item, category="AD and CVD", caseNumberList=["A570967", "C570968"],
+                      statusDesc="Active", statusCode="AC", accessType="Public", correctionMessage=False,
+                      inactiveDate="", frDate="", effectiveDate="", frCite="", subtype="SCO INQ-Scope Inquiry")
+
+        def inspect(docket="C-570-968", rows=None, text=body, **changes):
+            response = {"header": {**header, **changes}, "text": text}
+            (self.directory / "m6296403.json").write_text(json.dumps(response), encoding="utf8")
+            return review["linked_scope"](self.directory, docket, pin, [item] if rows is None else rows)
+
+        self.assertIs(inspect(), item)
+        self.assertIs(inspect("A-570-967"), item)
+        for patch in [dict(rows=[]), dict(rows=[item, item]), dict(rows=[dict(item, subtype="ADMIN")]),
+                      dict(rows=[dict(item, status="Inactive")]), dict(rows=[dict(item, publicIndicator="N")]),
+                      dict(caseNumberList=["C570968"]), dict(statusDesc="Inactive"), dict(accessType="Private"),
+                      dict(text="changed"), dict(effectiveDate="10/23/2026"), dict(correctionMessage=True),
+                      dict(docket="C-570-999")]:
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                inspect(**patch)
+
+        main = dict(self.item, caseNumber="C570968", messageDate="08/21/2026")
+        primary = dict(self.header, caseNumberList=["C570968"], messageDate="08/21/2026",
+                       frDate="08/11/2026", effectiveDate="08/11/2026")
+        (self.directory / "m1234567.json").write_text(json.dumps(dict(header=primary, text="original")))
+        for after in ([], [dict(item, messageNumber="6789012", imn="2", messageDate="08/22/2026")],
+                      [dict(item, messageNumber="6789012", imn="2", messageDate="10/24/2026")]):
+            inspect()
+            data = dict(resultData=[main, item, *after], totalRecords=2+len(after), returningLimitedResults=False)
+            (self.directory / "C-570-968.json").write_text(json.dumps(data))
+            if after:
+                with self.assertRaises(review["InstructionIssue"]) as caught:
+                    validate(self.directory, "C-570-968", pin)
+                self.assertEqual(caught.exception.related, "6789012")
+            else:
+                self.assertEqual(validate(self.directory, "C-570-968", pin)[1], "original")
+
     def test_role_currency_and_jurisdiction(self):
         line = ("Exporter: Example\nProducer: Manufacturer\nCase numbers: A-570-999-001; A-122-999-002\n"
                 "Cash deposit rate: 0.32 dollars per kilogram")

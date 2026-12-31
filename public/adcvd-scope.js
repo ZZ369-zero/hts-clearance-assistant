@@ -1,5 +1,6 @@
-import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-11";
-import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-11";
+import { buildItaIndex } from "./adcvd-index.js?v=20261231-12";
+import { latestReference, reviewedTruckCover } from "./case-review.js?v=20261231-14";
+import { depositReview, depositProductName } from "./deposit-review.js?v=20261231-14";
 import { noticeMatches } from "./notice-hts.js?v=20261230-4";
 import { scopeEvidence } from "./adcvd-evidence.js?v=20261230-4";
 // ITA lists the old number under HTS Numbers and both successors in Scope of the Order.
@@ -49,17 +50,11 @@ export function addItaCases(input, local, snapshot) {
       matches.set(id, {...entry, caseNumbers:[id], orderTypes:[order(id)]});
     }
   }
-  for (const record of snapshot?.cases || []) {
+  for (const record of buildItaIndex(snapshot).lookup(digits)) {
     const id = record.case;
-    if (!caseId.test(id)) continue;
     const previous = matches.get(id);
     const scope = scopeEvidence(record, digits);
     const exact = record.codes?.includes(digits);
-    const prefix = record.prefixes?.includes(digits.slice(0,8));
-    if (!exact && !prefix && !scope) {
-      if (previous && record.retained) previous.retained = true;
-      continue;
-    }
     const type = scope?.type || (exact ? "exact" : "prefix");
     const reason = scope?.reason || (exact ? "ITA 税号表列有该十位号。" : "仅命中 ITA 八位子目，未核实具体十位税号。");
     const key = type==="prefix" ? digits.slice(0,8) : digits;
@@ -88,6 +83,7 @@ export function addItaCases(input, local, snapshot) {
   for (const record of [...(snapshot?.cases || []),...(snapshot?.withoutHts || [])]) {
     const match = matches.get(record.case);
     if (!match || match.evidence === "exclusion") continue;
+    if (record.retained) match.retained = true;
     const review = depositReview(record,snapshot,latestReference(record));
     if (review) match.deposit = review;
   }

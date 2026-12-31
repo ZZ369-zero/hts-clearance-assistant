@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period, listedExclusionHeading } from "../public/ustr-301-exclusion-engine.js";
+import { applyChapter99ExclusionRules, normalizeUstrEntryDate, chapter99Period, listedExclusionHeading, conditionalExclusionFor } from "../public/ustr-301-exclusion-engine.js";
 
 const chapter99 = JSON.parse(await readFile(new URL("../public/data/chapter99.json", import.meta.url), "utf8"));
 const rowsByCode = new Map(chapter99.value.filter((row) => ["9903.88.01", "9903.88.03", "9903.88.69"].includes(row.htsno)).map((row) => [row.htsno, row]));
@@ -212,6 +212,51 @@ assert.deepEqual([...rowsByCode], originalRows, "Official rows are not mutated")
 // USITC Revision 24, Ch. 99 pp. 488, 490–492, 495. No parent-level inference.
 const search = JSON.parse(await readFile(new URL("../public/data/hts-search-index.json",import.meta.url),"utf8"));
 const allHeadings = new Map(chapter99.value.map(r=>[r.htsno,r]));
+const conditions = [
+  ["8421390115","01","i",13,/低于 36 公斤/],
+  ["8436800090","01","i",18,/动物喂食机械$/],
+  ["8436990090","01","i",19,/动物喂食机械的零件/],
+  ["8501104020","01","i",25,/永久分相电容.*不超过 16 W/],
+  ["8501312000","01","i",27,/大于 37\.5 W.*不超过 74\.6 W.*超过 2 美元.*不超过 30 美元/],
+  ["8501514040","01","i",28,/轧制钢机架.*多相交流/],
+  ["8536904000","01","i",31,/环形接线端子.*不超过 1,000 V/],
+  ["8407909010","02","ii",8,/天然气.*丙烷.*大于 2 升.*不超过 2\.5 升/],
+  ["8424899000","02","ii",9,/手动泵.*接近感应泵.*不超过 3 公斤/],
+  ["8501106080","02","ii",10,/座椅.*连接电缆.*至少 18\.65 W.*不超过 37\.5 W/],
+  ["8504409580","03","iii",53,/气象传感器或气象站显示器/],
+  ["8516290090","03","iii",55,/电壁炉.*不超过 55 公斤（含 55 公斤）/],
+  ["3913100000","15","iv",9,/海藻酸钠树脂.*9005-38-3/]
+];
+assert.equal(search.value.filter(r=>conditionalExclusionFor(r.htsno)).length,conditions.length);
+for (const [code,suffix,part,item,label] of conditions) {
+  const product=search.value.find(r=>r.htsno.replaceAll(".","")===code);
+  const condition=conditionalExclusionFor(product.htsno);
+  const base="9903.88."+suffix, rate=suffix==="15" ? 7.5 : 25;
+  assert.equal(condition.baseCode,base);
+  assert.ok(product.additionalDutyCodes.includes(base));
+  assert.equal(condition.noteReference,"U.S. note 20(vvv)("+part+")("+item+")");
+  assert.match(condition.conditionLabel,label);
+  assert.equal(conditionalExclusionFor(code.slice(0,8)),null);
+  assert.equal(conditionalExclusionFor(code+"x"),null);
+  assert.equal(listedExclusionHeading(code,new Set([base])),"");
+  const input=[{...rules[0],code:base,rate},rules[1],rules[2],sprayerRules[2]];
+  const yes={[condition.conditionKey]:true};
+  const run=(productConditions,extra={},headers=allHeadings)=>
+    applyChapter99ExclusionRules(input,headers,product,{...context,productConditions,...extra});
+  const approved=run(yes);
+  assert.equal(approved[0].exclusionApplies,true,code);
+  assert.equal(total(approved),37.5,"Never remove unrelated 232 or new 301 duties");
+  assert.ok(approved[0].summaryZh.includes(rate+"% 已排除"));
+  assert.ok(approved[0].exemptionSources.some(s=>s.url.endsWith("#page="+condition.htsPage)));
+  for (const out of [run(),run({wrong:true}),run({[condition.conditionKey]:"true"}),
+    run(yes,{originCountry:"CA"}),run(yes,{entryDate:"2027-01-10"}),run(yes,{entryDate:"2024-06-14"}),
+    run(yes,{},new Map(allHeadings).set(base,{...allHeadings.get(base),general:"+ 6%"})),
+    run(yes,{},new Map([[base,allHeadings.get(base)]]))]) {
+    assert.equal(total(out),37.5+rate,code);
+    assert.notEqual(out[0].exclusionApplies,true);
+  }
+}
+console.log("Verified "+conditions.length+" exact product conditions with four independent 301 base headings.");
 const matched = search.value.filter(r=>listedExclusionHeading(r.htsno,new Set(r.additionalDutyCodes || [])));
 const groups = {};
 for (const r of matched) {

@@ -1,8 +1,10 @@
+import { caseHistory, disputedTransfer } from "./adcvd-transfers.js?v=20261231-18";
 // USITC statistical renumbering. Never treat a transfer as proof of agency or tariff coverage.
 const july = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_july_1_2026_final.pdf";
 const feb = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_january-1-2026-and-february-1-2026.pdf";
 const jan = "https://www.usitc.gov/tariff_affairs/documents/484_f_committee_changes_for_january_1_2025_final.pdf";
 export const transfers = [
+  ["3921190000","3921190010 3921190090","https://www.usitc.gov/tariff_affairs/documents/484%28f%29_committee_changes_for_january_1_2025-final.pdf"],
   ["8413919010","8413919015 8413919041",july],
   ["8413919055","8413919020 8413919044",july],
   ["8413919060","8413919029 8413919044",july],
@@ -15,12 +17,20 @@ export const transfers = [
   ["1806329000","1806329010 1806329090",july],
   ["0810904610","0810904675",jan],
   ["0811905200","0811905210 0811905290",feb],
-  ["3004909284","3004909271",feb]
+  ["3004909284","3004909271",feb],
+  // USITC 4556, appendix D. Cross-reference only, never inherit a PGA flag.
+  ["1901108500","1901104400","https://www.usitc.gov/publications/tariff_affairs/usitc_inv-1205-11_hs_2017_final_508.pdf#page=212"]
 ].map(([previous, codes, url]) => ({previous, current: codes.split(" "), url}));
+
+// Additional case-history routes belong only to the double-remedy audit.
+// Keep the independent Section 232 and PGA note checks unchanged.
+export const caseTransfers = [...transfers, ...caseHistory.map(({previous,current,url,caution})=>
+  ({previous,current,url,...(caution ? {caution} : {})}))];
 
 // Historical statistical splits only. Always require a current selectable
 // successor before offering navigation. Never select a product for the user.
 const splits = {
+  "3921190000":[13, "聚乙烯或聚丙烯薄膜制微孔片材","该子目下的其他商品"],
   "8413919010":[52, "8413.30.90 项下的泵零件","同项泵的铜或铜合金零件（第 84 章统计注 4）"],
   "8413919055":[52, "液压动力泵的液力端体（Fluid end blocks）","液压动力泵的铜或铜合金零件（统计注 4）"],
   "8413919060":[52, "液压动力泵的其他零件","液压动力泵的铜或铜合金零件（统计注 4）"],
@@ -32,10 +42,18 @@ const splits = {
 };
 export function splitGuide(value) {
   const previous = String(value || "").replace(/[.\s]/g,"");
-  if (!/^\d{10}$/.test(previous) || !Object.hasOwn(splits,previous)) return null;
+  if (!/^\d{10}$/.test(previous)) return null;
+  if (previous===disputedTransfer.previous) return {...disputedTransfer,disputed:true,options:[]};
+  const record = caseHistory.find(r=>r.previous===previous);
+  if (record) {
+    const {current,labels,...metadata} = record;
+    return {...metadata,options:current.map((code,i)=>({code,label:labels[i]}))};
+  }
+  if (!Object.hasOwn(splits,previous)) return null;
   const transfer = transfers.find(t=>t.previous===previous);
   const [page,...labels] = splits[previous];
-  return {previous, url:transfer.url+"#page="+page, page,
+  const effective = transfer.url===july ? "2026-07-01" : "2025-01-01";
+  return {previous, effective, url:transfer.url+"#page="+page, page,
     options:transfer.current.map((code,i)=>({code, label:labels[i]}))};
 }
 
@@ -60,7 +78,7 @@ export function transferEvidence(check, release, now = Date.now(), audit = null)
   const evidence = { byCode:check.byCode, release };
   for (const code of audit?.unmatched || []) {
     // Omitting an entire old number must not silently clear its review.
-    if (splitGuide(code) && !Object.hasOwn(check.byCode,code)) return null;
+    if (Object.hasOwn(splits,code) && !Object.hasOwn(check.byCode,code)) return null;
   }
   for (const {previous,current} of transfers) {
     if (!Object.hasOwn(check.byCode,previous)) continue;
@@ -83,19 +101,45 @@ export function compareNoteCoverage(evidence, old, current) {
   return {present, missing, release:evidence.release};
 }
 
+// The local list may carry every old heading while a later Chapter 99 table
+// omits a material or vehicle-use note. Keep that discrepancy open. A missing
+// table is an evidence problem, never a reason to apply or remove a duty.
+export function review232Transfers(audit, noteTables) {
+  const pending = new Map();
+  const review = (audit.review || []).map(row=>{
+    if (!row.successors?.length) return row;
+    const successors = row.successors.map(s=>{
+      const coverage = compareNoteCoverage(noteTables,row.code,s.code);
+      const noteGap = Boolean(coverage?.missing.length);
+      const complete = s.complete && !noteGap;
+      if (!complete) {
+        if (!pending.has(s.code)) pending.set(s.code,{code:s.code,previous:[],present:new Set(),missing:new Set()});
+        const item = pending.get(s.code);
+        item.previous.push(row.code);
+        for (const ref of coverage?.present || []) item.present.add(ref.note);
+        for (const ref of coverage?.missing || []) item.missing.add(ref.note);
+      }
+      return {...s,complete,noteGap};
+    });
+    return {...row,successors,independent:successors.every(s=>s.complete)};
+  });
+  const pending232 = [...pending.values()].map(item=>({...item,present:[...item.present],missing:[...item.missing]}));
+  return {...audit,review,noteTables,pending232,independent:review.filter(r=>r.independent).length};
+}
+
 export function transferAlerts(hts, sources) {
   const input = String(hts).replace(/\D/g, "");
   const matches = [];
   for (const source of sources || []) {
     if (!["section232","adcvdLocal","fdaFlags","epaFlags"].includes(source.id)) continue;
-    for (const transfer of transfers) {
+    for (const transfer of source.id==="adcvdLocal" ? caseTransfers : transfers) {
       if (transfer.current.includes(input) && source.audit?.unmatched?.includes(transfer.previous)) {
         const prior = source.audit.review?.find(r=>r.code===transfer.previous);
         const successor = prior?.successors?.find(s=>s.code===input);
-        if (successor?.complete) continue;
+        if (successor?.complete && !transfer.caution) continue;
         const coverage = source.id === "section232"
           ? compareNoteCoverage(source.audit.noteTables, transfer.previous, input) : null;
-        matches.push({ ...transfer, id:source.id, source: source.name, missing:successor?.missing || [], coverage });
+        matches.push({ ...transfer, id:source.id, source: source.name, currentCases:successor?.current || [], missing:successor?.missing || [], coverage });
       }
     }
   }

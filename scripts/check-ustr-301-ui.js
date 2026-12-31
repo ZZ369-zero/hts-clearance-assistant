@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { flagReviewIssue } from "../public/flag-evidence.js";
 import { replayFiles } from "./monitor-snapshot.js";
 import { easternDay, mpfSchedule, formalMpfAmount } from "../public/fee-schedule.js";
 import { matchCertificationRules } from "../public/certification-rule-engine.js";
-import { combinedRate, pieceRule, updateViewed } from "../public/product-view.js";
+import { combinedRate, pieceRule, productTitle, updateViewed } from "../public/product-view.js";
 import { sourceHealth } from "../public/source-health.js";
 
 // Execute the actual page code and its imports against committed static snapshots.
@@ -21,9 +22,9 @@ for (const match of appSource.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";
 }
 assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
-appSource += `\n;globalThis.page = { state, els, api, changeOrigin, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
+appSource += `\n;globalThis.page = { state, els, api, changeOrigin, renderOriginEstimate, renderAuditDetails, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
-  search, loadCasePanel, renderCasePanel, refreshEstimateDay, loadStaticData, calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
+  search, loadCasePanel, renderCasePanel, refreshEstimateDay, loadDescriptionTranslations, loadStaticData, calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
 function element() {
   const classes = new Set();
@@ -70,6 +71,7 @@ async function openPage({ date = "2026-11-20T12:00:00.000Z", origin = "China", m
         fixture.networkError=false;
         throw new TypeError("connection lost");
       }
+      if (fixture.unavailable?.includes(file)) return {ok:false,status:404};
       if (fixture.httpError) return {ok:false,status:fixture.httpError};
       const snapshot = JSON.parse(readFileSync(new URL(`../public/data/${file}`, import.meta.url), "utf8"));
       if (file==="cbp-status.json" && fixture.cbpIssue) {
@@ -216,7 +218,9 @@ assert.match(feeEls.reviewStatus.innerHTML, /官方来源核对与变更提醒/)
 assert.match(feeEls.reviewStatus.innerHTML, /CustomsInfo/);
 assert.match(feeEls.reviewStatus.innerHTML, /白宫 Annex II/);
 assert.match(feeEls.reviewStatus.innerHTML, /对华排除延期跟踪/);
-const { page: flagPage } = await openPage({date:new Date().toISOString()});
+const sourceReview=JSON.parse(readFileSync(new URL("../public/data/source-review.json",import.meta.url),"utf8"));
+const flagTime = sourceReview.checks.fdaFlags.checkedAt;
+const { page: flagPage, fixture:flagFixture, setDate:setFlagDate } = await openPage({date:flagTime});
 await Promise.all([flagPage.loadSyncStatus(),flagPage.loadEpaFlags(),flagPage.loadFdaFlags()]);
 assert.match(flagPage.els.syncSourceList.innerHTML,/源表版本与现行 HTS 核对/);
 assert.match(flagPage.els.reviewStatus.innerHTML,/CBP 公告核查记录/);
@@ -229,7 +233,42 @@ for (const code of ["8428330000","8509805095","8443310000","3001900150"]) {
   if(code==="3001900150" && flagPage.state.fdaReview) assert.match(html,/CBP 68290408/);
   else assert.match(html,/申报前核对 ACE/);
 }
-const { page: itaPage } = await openPage({date:"2026-12-30T00:00:00Z"});
+// Replay the snapshot at review time, then force expiry and a network failure.
+const verified = sourceReview.checks.fdaFlags;
+const fdaSource = flagPage.state.syncSources.find(s=>s.id==="fdaFlags");
+if (fdaSource?.state?.status==="ok" && !fdaSource.state.detail.retainedPreviousRows &&
+    !flagReviewIssue("fdaFlags",verified,flagPage.state.fdaFlags,Date.parse(flagTime))) {
+  assert.ok(flagPage.state.fdaReview);
+  assert.match(flagPage.els.reviewStatus.innerHTML,/FD1 · 一致/);
+  const response = await flagPage.api("/api/search?q=0301110090");
+  const row = response.value.find(r=>r.htsno.replaceAll(".","")==="0301110090");
+  flagPage.state.selected = row;
+  flagPage.renderDetail(row);
+  const shown = ()=>flagPage.els.certificationList.innerHTML;
+  assert.match(shown(),/CBP 65047297/);
+  flagPage.els.customsValue.value="912.34";
+  setFlagDate(new Date(Date.parse(flagTime)+14*3600000).toISOString());
+  await flagPage.loadSyncStatus(true);
+  assert.doesNotMatch(shown(),/CBP 65047297/);
+  assert.doesNotMatch(flagPage.els.reviewStatus.innerHTML,/FD1 · 一致/);
+  assert.match(flagPage.els.reviewStatus.innerHTML,/官方核查待更新/);
+  setFlagDate(flagTime);
+  await flagPage.loadSyncStatus(true);
+  assert.match(shown(),/CBP 65047297/);
+  const originalRows = flagPage.state.fdaFlags.codes["0301110090"];
+  flagPage.state.fdaFlags.codes["0301110090"]=[{flag:"FD3"}];
+  await flagPage.loadSyncStatus(true);
+  assert.match(flagPage.els.reviewStatus.innerHTML,/公告标记待核 · 0301110090 \/ FD1/);
+  assert.doesNotMatch(shown(),/CBP 65047297/);
+  flagPage.state.fdaFlags.codes["0301110090"]=originalRows;
+  await flagPage.loadSyncStatus(true);
+  assert.match(shown(),/CBP 65047297/);
+  flagFixture.unavailable=["source-review.json"];
+  await flagPage.loadSyncStatus(true);
+  assert.doesNotMatch(shown(),/CBP 65047297/);
+  assert.equal(flagPage.els.customsValue.value,"912.34");
+}
+const { page: itaPage } = await openPage({date:sourceReview.checks.section232.checkedAt});
 await itaPage.loadSyncStatus();
 const cards = itaPage.els.syncSourceList.innerHTML;
 const originalCards = itaPage.els.syncSourceList.innerHTML;
@@ -246,7 +285,20 @@ if (official.withoutHts?.some(r=>r.id==="A-570-232" && r.notice?.codes.includes(
   assert.match(itaPage.els.adMatches.innerHTML,/初裁公告/);
   assert.equal(itaPage.els.adCvdRate.value, "0");
 }
+const legacyAudit = itaPage.state.syncSources.find(s=>s.id==="adcvdLocal").audit;
+if (legacyAudit.routes) {
+  assert.match(cards,/部分同案记录待核/);
+  assert.match(cards,/尚无完整换号路径/);
+  assert.match(cards,/2022 基础版 CSV/);
+  const history=itaPage.renderAuditDetails(legacyAudit);
+  for (const r of legacyAudit.review)
+    assert.equal(history.split("<b>"+r.code+"</b> · ").length-1,1,r.code);
+}
 const audit232 = itaPage.state.syncSources.find(s=>s.id==="section232").audit;
+if (audit232.pending232?.length) {
+  assert.match(cards,/按现行税号查看清单差异/);
+  assert.equal(new Set(audit232.pending232.map(row=>row.code)).size,audit232.pending232.length);
+}
 const transfer = audit232.review?.find(r=>r.code==="8413919010");
 if (transfer?.successors?.some(t=>t.code==="8413919015" && !t.complete)) {
   await selectHts(itaPage, "8413919015");
@@ -268,6 +320,7 @@ if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
   await selectHts(itaPage, "8479909510");
   assert.doesNotMatch(itaPage.els.adMatches.innerHTML,/钢衍生品 8479\.90\.95/);
   assert.equal(itaPage.els.surchargeRate.textContent,subtotal);
+  assert.match(itaPage.els.surchargeBreakdown.textContent,/第 99 章比对暂不可用/);
   audit232.noteTables = original;
 }
 await selectHts(itaPage, "4412100500");
@@ -305,6 +358,28 @@ const {page:missingListing} = await openPage({missingHeading:true});
 await selectHts(missingListing,"3926909920");
 assert.ok(missingListing.state.additionalDutyBreakdown.some(r=>r.code==="9903.88.15" && r.rate===7.5));
 
+const {page:labels} = await openPage();
+await labels.loadDescriptionTranslations();
+for (const [code,label,count] of [
+  ["8421390115","除尘及空气净化设备 › 其他","5/5"],
+  ["3923210095","袋及包（包括锥形袋） › 乙烯聚合物制 › 其他","5/5"],
+  ["3921190090","其他塑料板、片、膜、箔及扁条 › 蜂窝状 › 其他塑料制 › 其他","4/4"],
+  ["8424909080","品目 8424 › 零件 › 其他","4/4"]
+]) {
+  await labels.search(code);
+  assert.equal(labels.els.railProduct.textContent,label);
+  assert.ok(labels.els.resultsBody.innerHTML.includes(label));
+  assert.equal(labels.els.productEnglish.textContent,"Other");
+  assert.equal(labels.els.pathCoverage.textContent,"中文 "+count+" 级");
+  assert.equal(labels.els.classificationPath.open,false);
+}
+assert.match(labels.els.pathPreview.textContent,/灭火器/);
+assert.match(labels.els.classificationPathList.innerHTML,/fire extinguishers/);
+const genericTitle = productTitle([
+  {htsno:"0000",description:"Untranslated parent:"},{description:"Other :"}, {description:"Other",zh:"其他"}
+], r=>r.zh, r=>r.description);
+assert.equal(genericTitle.title,"品目 0000 › 其他");
+assert.equal(genericTitle.preview,"Untranslated parent:");
 const { page: toolsPage } = await openPage();
 await selectHts(toolsPage, "8201600000");
 const tools = toolsPage.els;
@@ -313,6 +388,8 @@ assert.doesNotMatch(tools.railProduct.textContent, /Handtools/);
 assert.match(tools.productEnglish.textContent, /^Hedge shears/);
 assert.doesNotMatch(tools.classificationPathList.innerHTML, /Hedge shears, two-handed/);
 assert.equal(tools.classificationPath.open, false);
+assert.equal(tools.pathCoverage.textContent, "中文 2/2 级");
+assert.equal(tools.pathPreview.textContent,"");
 assert.match(tools.pathCrumbs.textContent, /82.*8201.*8201\.60/);
 assert.equal(tools.miniGeneralRate.textContent, "2.8%");
 assert.equal(tools.unitRate.textContent, "+ 1¢/件");
@@ -452,6 +529,39 @@ function assertPurifier(page, row, excluded) {
   }
 }
 
+const conditionsPage=await openPage({date:"2027-01-10T04:59:59Z"});
+for (const [digits,key,base,rate] of [
+  ["8516290090","electricFireplaceUpTo55kg","9903.88.03",25],
+  ["3913100000","sodiumAlginateResin","9903.88.15",7.5],
+  ["8436800090","animalFeedingMachine","9903.88.01",25],
+  ["8436990090","animalFeedingMachinePart","9903.88.01",25],
+  ["8407909010","gasEngineDisplacement","9903.88.02",25]
+]) {
+  const {page}=conditionsPage;
+  const row=await selectHts(page,digits);
+  const toggle=async (checked,condition=key)=>page.handleUstrProductConditionChange({
+    target:{closest:()=>({disabled:false,checked,dataset:{ustrProductCondition:condition}})}
+  });
+  const before=Number(page.els.additionalRate.value);
+  const ordinary=page.els.generalRate.value;
+  assert.ok(page.els.restrictionList.innerHTML.includes('data-ustr-product-condition="'+key+'"'),digits);
+  assert.ok(page.els.surchargeBreakdown.textContent.includes(rate+"% 的产品排除条件待确认"),digits);
+  assert.match(page.els.surchargeBreakdown.textContent,/今天截止/);
+  await toggle(true,"airPurifierUnder36kg");
+  assert.equal(Number(page.els.additionalRate.value),before);
+  await toggle(true);
+  assert.equal(Number(page.els.additionalRate.value),Number((before-rate).toFixed(6)),digits);
+  assert.equal(page.els.generalRate.value,ordinary);
+  assert.ok(page.els.surchargeBreakdown.textContent.includes(base+" 已由 9903.88.69 排除"));
+  assert.ok(page.renderAdditionalCodes(row).includes(base+" "+rate+"% 已排除"));
+  await toggle(false);
+  assert.equal(Number(page.els.additionalRate.value),before);
+}
+conditionsPage.setDate("2027-01-10T05:00:00Z");
+await conditionsPage.page.refreshEstimateDay();
+assert.match(conditionsPage.page.els.surchargeBreakdown.textContent,/未自动续期/);
+assert.doesNotMatch(conditionsPage.page.els.surchargeBreakdown.textContent,/产品排除条件待确认/);
+
 const purifierPage = await openPage();
 const purifierRow = await selectHts(purifierPage.page, "8421390115");
 assertPurifier(purifierPage.page, purifierRow, false);
@@ -487,21 +597,69 @@ await missingPurifier.page.loadUstrExclusionRows(true);
 assertPurifier(missingPurifier.page, await selectHts(missingPurifier.page, "8421390115"), true);
 
 {
-  const {page} = await openPage();
+  const {page,setDate,fixture} = await openPage();
   const row = await selectHts(page, "3923210095");
   page.state.visibleRows = [row];
+  const manifest = await page.loadStaticData("manifest.json");
+  setDate(manifest.generatedAt);
+  const {els,state} = page;
   for (const [origin, code] of [["VN","9903.05.84"],["IN","9903.05.44"],["CA","9903.05.29"],["MX","9903.05.55"]]) {
     await page.changeOrigin(origin);
-    assert(page.els.restrictionList.innerHTML.includes(code));
-    assert.doesNotMatch(page.els.restrictionList.innerHTML, /9903\.88|9903\.05\.31/);
-    assert.equal(page.els.combinedRate.textContent,"未试算");
-    assert.equal(page.els.calcTab.disabled,true);
-    assert.equal(page.state.currentResult,null);
-    assert.equal(page.els.additionalRate.value,"0");
+    assert.doesNotMatch(els.restrictionList.innerHTML, /9903\.88|9903\.05\.31/);
+    assert.equal(els.calcTab.disabled,false);
+    assert.equal(state.currentResult,null);
+    assert.equal(els.additionalRate.value,"0");
+    assert.equal(els.originScenario.value,"pending");
+    assert.equal(els.originValue.value,"");
+    assert.equal(els.combinedRate.textContent,"待核");
+    if (manifest.release.name!=="2026HTSRev24") {
+      assert.match(els.originMessage.textContent,/版本/);
+      continue;
+    }
+    assert(els.restrictionList.innerHTML.includes(code),els.restrictionList.innerHTML);
+    els.originValue.value = "10000";
+    page.renderOriginEstimate();
+    assert.equal(els.originBase.textContent,"$300.00");
+    assert.equal(els.originTotal.textContent,"待核");
+    els.originScenario.value = "charge";
+    page.renderOriginEstimate();
+    assert.equal(els.combinedRate.textContent,origin==="VN" ? "15.5%" : "13%");
+    assert.equal(els.originTotal.textContent,origin==="VN" ? "$1,550.00" : "$1,300.00");
+    els.originScenario.value = "usmca";
+    page.renderOriginEstimate();
+    if (origin==="CA" || origin==="MX") {
+      assert(els.restrictionList.innerHTML.includes(origin==="CA" ? "9903.05.93" : "9903.05.94"));
+      assert.equal(els.originTotal.textContent,"$0.00");
+      assert.equal(els.generalTitle.textContent,"协定情形");
+    } else assert.equal(els.originTotal.textContent,"待核");
   }
+  if (manifest.release.name==="2026HTSRev24") {
+    setDate(new Date(Date.parse(manifest.htsFetchedAt)+24*3600000).toISOString());
+    page.renderOriginEstimate();
+    assert.match(els.originDate.textContent,/历史快照/);
+    state.syncSources = manifest.sources.map(s=>s.id==="chapter99" ? {...s,state:{status:"error"}} : s);
+    page.renderOriginEstimate();
+    assert.equal(els.originTotal.textContent,"—");
+    assert.match(els.originMessage.textContent,/刷新/);
+    state.syncSources = null;
+    page.staticRuntime.cache.delete("chapter99.json");
+    fixture.unavailable = ["chapter99.json"];
+    await page.changeOrigin("CA");
+    assert.match(els.originMessage.textContent,/失败/);
+    assert.equal(els.originTotal.textContent,"—");
+    fixture.unavailable = [];
+    await Promise.all([page.changeOrigin("VN"),page.changeOrigin("IN")]);
+    assert.equal(state.origin,"IN");
+    assert.equal(state.originReport.code,"9903.05.44");
+    assert.equal(els.originScenario.value,"pending");
+    assert.doesNotMatch(els.restrictionList.innerHTML,/越南|9903\.05\.84/);
+  }
+  setDate("2026-11-20T12:00:00.000Z");
   await page.changeOrigin("CN");
-  assert.equal(page.els.calcTab.disabled,false);
-  assert.equal(page.els.surchargeRate.textContent,"12.5%");
+  assert.equal(els.calcTab.disabled,false);
+  assert.equal(els.generalTitle.textContent,"普通税率");
+  assert.equal(els.combinedTitle.textContent,"综合估算税率");
+  assert.equal(els.surchargeRate.textContent,"12.5%");
 }
 console.log("USTR 301 UI checks passed: product confirmation, undo, exact scope, independent 12.5%/232 duties, extension, calculator, and refresh.");
 
@@ -538,6 +696,7 @@ assert.equal(override.page.els.surchargeRate.textContent,"37.5%");
 
 const renumber = await openPage();
 for (const [previous,first,second] of [
+  ["3921.19.0000","3921190010","3921190090"],
   ["8413.91.9010","8413919015","8413919041"],["8413919055","8413919020","8413919044"],
   ["8413919060","8413919029","8413919044"],["8413919096","8413919059","8413919099"],
   ["8479899599","8479899510","8479899597"],["8479909596","8479909510","8479909591"],
@@ -550,12 +709,44 @@ for (const [previous,first,second] of [
   assert.equal(page.state.currentResult,null);
   assert.ok(html.includes('data-successor="'+first+'"') && html.includes('data-successor="'+second+'"'),previous+" "+page.els.emptyState.textContent);
   assert.match(html,/USITC 换号表第/);
+  assert.ok(html.includes(previous.startsWith("3921") ? "2025-01-01" : "2026-07-01"));
 }
 renumber.fixture.hideCode="8413919041";
 await renumber.page.search("8413919010",true);
 assert.doesNotMatch(renumber.page.els.searchGuide.innerHTML,/data-successor="8413919041"/);
 assert.match(renumber.page.els.searchGuide.innerHTML,/部分后续号/);
-console.log("Verified Eastern rollover, manual rate preservation and 8 historical HTS splits.");
+for (const [previous, date, next] of [
+  ["0306170003","2021-07-01",["0306170004","0306170017"]],
+  ["0306.17.00.40","2021-07-01",["0306170041","0306170042"]],
+  ["8517700000","2022-01-27",["8517710000","8517790000"]],
+  ["8541900000","2026-02-01",["8541900010","8541900080"]],
+  ["8708295060","2022-01-27",["8708295150","8708295190"]]
+]) {
+  const {page}=renumber;
+  await page.search(previous,true);
+  const text=page.els.searchGuide.innerHTML;
+  assert.equal(page.state.selected,null);
+  assert.equal(page.state.currentResult,null);
+  assert.ok(text.includes(date));
+  assert.deepEqual(Array.from(text.matchAll(/data-successor="(\d+)"/g),x=>x[1]),next);
+  if (previous==="8708295060") assert.match(text,/8708295160 于 2026-07-01/);
+}
+if (legacyAudit.review?.some(r=>r.code==="8414596090" && !r.transfer)) {
+  const {page}=renumber;
+  await page.search("8414.59.60.90");
+  assert.match(page.els.searchGuide.innerHTML,/尚未核实后续税号/);
+  assert.match(page.els.searchGuide.innerHTML,/A-570-967/);
+  assert.equal(page.state.selected,null);
+  assert.equal(page.state.currentResult,null);
+  await page.changeOrigin("VN");
+  assert.doesNotMatch(page.els.searchGuide.innerHTML,/A-570|C-570/);
+  await page.changeOrigin("CN");
+  assert.match(page.els.searchGuide.innerHTML,/C-570-968/);
+  await page.search("0306170003");
+  assert.equal(page.state.legacyLookup,null);
+  assert.doesNotMatch(page.els.searchGuide.innerHTML,/C-570-968/);
+}
+console.log("Verified Eastern rollover, manual rate preservation, HTS transfers and cross-year navigation.");
 
 const reconnect = await openPage();
 reconnect.fixture.networkError = true;
@@ -570,6 +761,30 @@ await assert.rejects(reconnect.page.loadStaticData(file,true),/404/);
 assert.equal(reconnect.fetches.length-requestsBefore,1);
 reconnect.fixture.httpError=0;
 assert.equal((await reconnect.page.loadStaticData(file)).generatedAt,firstRead.generatedAt);
+
+for (const missing of ["adcvd.json","ita-cases.json"]) {
+  const {page,fixture} = await openPage();
+  fixture.unavailable=[missing];
+  const warning = missing==="adcvd.json" ? /基础表不可用/ : /ITA 案件库不可用/;
+  page.els.companySearch.value="";
+  page.els.caseSearch.value="3921190090";
+  await page.loadCasePanel();
+  assert.match(page.els.caseCount.textContent,warning);
+  assert.match(page.els.caseResults.innerHTML,/A-570-899/);
+  await selectHts(page,"3921190090");
+  assert.match(page.els.adMatches.innerHTML,/A-570-899/);
+  assert.match(page.els.adMatches.innerHTML,warning);
+  assert.match(page.state.adAlert,warning);
+  assert.equal(page.els.adCvdRate.value,"0");
+  fixture.unavailable=[];
+  await selectHts(page,"3921190090");
+  assert.doesNotMatch(page.els.adMatches.innerHTML,warning);
+}
+const offlineCases=await openPage();
+offlineCases.fixture.unavailable=["adcvd.json","ita-cases.json"];
+await assert.rejects(offlineCases.page.api("/api/adcvd?hts=3921190090"),/均不可用/);
+await offlineCases.page.loadCasePanel();
+assert.match(offlineCases.page.els.caseCount.textContent,/读取失败/);
 
 const casesPage=(await openPage()).page;
 casesPage.els.companySearch.value="";
@@ -666,6 +881,27 @@ fields.companySearch.value="";
 fields.caseSearch.value="C-570-915";
 weightPage.renderCasePanel();
 const accessible=id=>weightPage.state.caseRows.some(r=>r.id===id && r.deposit && !r.deposit.paused);
+if (accessible("A-570-967") && accessible("C-570-968")) {
+  fields.caseSearch.value="6296403";
+  weightPage.renderCasePanel();
+  assert.match(fields.caseResults.innerHTML,/微通道换热器/);
+  assert.match(fields.caseResults.innerHTML,/A-570-967/);
+  assert.match(fields.caseResults.innerHTML,/C-570-968/);
+  assert.doesNotMatch(fields.caseResults.innerHTML,/86\.01%|164\.29%/);
+  fields.caseSearch.value="C570968163";
+  weightPage.renderCasePanel();
+  assert.match(fields.caseResults.innerHTML,/生产商或出口商　Ningbo Lianda Winch/);
+  assert.match(fields.caseResults.innerHTML,/CBP 6296403 范围裁定/);
+  assert.match(fields.caseResults.innerHTML,/保证金率 164\.29%/);
+  assert.doesNotMatch(fields.caseResults.innerHTML,/86\.01%|C-570-968-162/);
+  fields.caseSearch.value="A-570-967-000";
+  fields.companySearch.value="ZZF Fence";
+  weightPage.renderCasePanel();
+  assert.match(fields.caseResults.innerHTML,/出口商　ZZF Fence Technology/);
+  assert.match(fields.caseResults.innerHTML,/保证金率 86\.01%/);
+  assert.doesNotMatch(fields.caseResults.innerHTML,/164\.29%|Damco China/);
+  fields.companySearch.value="";
+}
 if (accessible("C-570-915")) {
   for (const query of ["C-570-915-004","6335406"]) {
     fields.caseSearch.value=query;

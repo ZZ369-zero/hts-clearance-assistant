@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美国 HTS 清关税金助手</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163f70'/%3E%3Cpath stroke='white' stroke-width='3' d='M9 7v18M23 7v18M9 16h14'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="./styles.css?v=20261231-review-11" />
+    <link rel="stylesheet" href="./styles.css?v=20261231-review-17" />
   </head>
   <body>
     <div class="app-shell">
@@ -127,12 +127,12 @@
               <h2>查询商品，核对税费</h2>
               <p>输入 10 位 HTS 编码可直接定位商品，也可按品名搜索。选择商品后，在这里查看税率与进口限制。</p>
               <div class="rail-guide"><strong>01　核对商品</strong>查看归类、附加税及待确认的豁免条件。</div>
-              <div class="rail-guide"><strong>02　试算费用</strong>填写完税价格和运输方式，查看分项金额。</div>
+              <div class="rail-guide"><strong>02　试算费用</strong><span id="idleEstimate">填写完税价格和运输方式，查看分项金额。</span></div>
               <p id="idleMpf" class="fee-reference"></p>
               <button type="button" class="secondary-button" id="manualCalc">单独使用计算器</button>
             </section>
             <div id="railTabs" class="rail-tabs hidden">
-              <div class="rail-context"><strong id="railCode"></strong><button type="button" id="originButton" class="origin-control" aria-haspopup="dialog" aria-label="选择原产国，当前中国，进口美国">中国 → 美国 ▾</button></div>
+              <div class="rail-context"><button type="button" id="backToQuery" class="text-action">↑ 查询</button><strong id="railCode"></strong><button type="button" id="originButton" class="origin-control" aria-haspopup="dialog" aria-label="选择原产国，当前中国，进口美国">中国 → 美国 ▾</button></div>
               <div class="tabs" role="group" aria-label="查看商品或税费">
                 <button type="button" id="detailTab" aria-controls="detailPanel" class="tab active">商品与税率</button>
                 <button type="button" id="calcTab" aria-controls="calcPanel" class="tab">税费试算</button>
@@ -149,13 +149,17 @@
               <h2 class="rail-product" id="railProduct"></h2>
               <p id="productEnglish" lang="en"></p>
               <details id="classificationPath" class="path-fold">
-                <summary><span id="pathCrumbs"></span><span>归类详情</span></summary>
+                <summary><span>归类路径</span><span id="pathCoverage"></span><span class="context-preview" id="pathPreview"></span></summary>
+                <div class="path-toolbar">
+                  <span id="pathCrumbs"></span>
+                  <button type="button" class="text-action" id="pathLanguage" aria-controls="classificationPathList" aria-pressed="false">中英对照</button>
+                </div>
                 <ol id="classificationPathList"></ol>
               </details>
               <div class="rate-overview" aria-label="税率概览" aria-live="polite">
-                <div><span>普通税率</span><strong id="miniGeneralRate">--</strong><small id="unitRate"></small></div>
-                <div><span>附加税小计</span><strong id="surchargeRate">--</strong></div>
-                <div><span>综合估算税率</span><strong id="combinedRate">--</strong><small id="combinedUnit"></small></div>
+                <div><span id="generalTitle">普通税率</span><strong id="miniGeneralRate">--</strong><small id="unitRate"></small></div>
+                <div><span id="surchargeTitle">附加税小计</span><strong id="surchargeRate">--</strong></div>
+                <div><span id="combinedTitle">综合估算税率</span><strong id="combinedRate">--</strong><small id="combinedUnit"></small></div>
               </div>
               <small id="miniGeneralRateNote" class="rate-note mini-rate-note hidden"></small>
               <p id="surchargeBreakdown"></p>
@@ -389,6 +393,31 @@
 
               <p id="calcMessage" class="calc-message">选择 HTS CODE 后自动带入可解析的从价税率。</p>
             </section>
+            <section id="originCalcPanel" class="tool-panel origin-estimate hidden" aria-label="普通关税和新301分项试算">
+              <h2 id="originHeading"></h2>
+              <p id="originDate"></p>
+              <p class="origin-scope">仅试算普通关税和新301，未计入 232、双反、MPF、HMF 及其他税费。请按实际申报日复核。</p>
+              <div id="originInputs">
+                <label for="originScenario">试算情形</label>
+                <select id="originScenario">
+                  <option id="originDefault" value="pending">排除条件待核 · 仅看分项</option>
+                  <option value="charge" id="originCharge">假设不适用排除 · 普通税率</option>
+                  <option value="usmca" id="originAgreement">已确认按 USMCA 免税申报</option>
+                </select>
+                <p id="originCondition"></p>
+                <div class="form-grid">
+                  <label>完税价格（美元）<input type="text" inputmode="decimal" id="originValue" autocomplete="off" placeholder="输入金额" /></label>
+                  <label class="hidden" id="originPiece">件数<input type="text" inputmode="numeric" id="originQuantity" autocomplete="off" placeholder="输入件数" /></label>
+                </div>
+                <dl aria-live="polite">
+                  <div><dt id="originBaseLabel"></dt><dd id="originBase"></dd></div>
+                  <div><dt id="originExtraLabel"></dt><dd id="originExtra"></dd></div>
+                  <div><dt>两项小计</dt><dd id="originTotal"></dd></div>
+                </dl>
+              </div>
+              <p role="status" id="originMessage"></p>
+              <div id="originEvidence"></div>
+            </section>
           </aside>
         </section>
       </main>
@@ -400,9 +429,9 @@
         <p>进口国为美国。请选择商品原产国，发货地可能与原产国不同。</p>
         <label for="originSelect">原产国或地区</label>
         <select id="originSelect" name="origin"><option value="CN">中国（CN）</option>
-          <optgroup label="普通税率与附加条款查询"><option value="VN">越南（VN）</option><option value="IN">印度（IN）</option><option value="MX">墨西哥（MX）</option><option value="CA">加拿大（CA）</option></optgroup>
+          <optgroup label="普通关税与新301分项试算"><option value="VN">越南（VN）</option><option value="IN">印度（IN）</option><option value="MX">墨西哥（MX）</option><option value="CA">加拿大（CA）</option></optgroup>
         </select>
-        <p>中国支持综合试算。其他原产地可查普通税率与相关条款，优惠资格、232 和双反需单独核对。</p>
+        <p>中国支持综合试算。其他原产国仅试算普通关税和新301，需另核协定资格、232、双反及其他税费。切换原产国将重置试算条件。</p>
         <button value="apply" class="primary-button">确认</button>
       </form>
     </dialog>
@@ -414,6 +443,6 @@
       <div id="comparison"></div><div id="viewedList" class="library-list"></div>
     </dialog>
     <div role="status" id="actionMessage" class="action-message"></div>
-    <script src="./app.js?v=20261231-review-11" type="module"></script>
+    <script src="./app.js?v=20261231-review-18" type="module"></script>
   </body>
 </html>

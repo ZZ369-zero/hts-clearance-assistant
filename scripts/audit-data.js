@@ -11,8 +11,29 @@ import { VALID_TO } from "../public/ustr-301-exclusion-engine.js";
 const folder = new URL("../public/data/", import.meta.url);
 const read = name => JSON.parse(readFileSync(new URL(name + ".json", folder), "utf8"));
 import { dueScopes } from "./due-sources.js";
+import { inspectFeeds } from "./monitor-health.js";
+import { verifySnapshot } from "./monitor-snapshot.js";
 import { inspectSources } from "./source-integrity.js";
 const manifest = read("manifest");
+// Keep freshness checks opt-in so historical regression tests remain usable.
+const preflight = process.argv.includes("--preflight");
+const manifestAtStart = preflight ? structuredClone(manifest) : null;
+if (preflight) {
+  const now = Date.now();
+  const feeds = inspectFeeds(manifest, now);
+  const blockers = feeds.filter(f => f.level === "alert").map(f => f.id + " · " + f.reasons.join("、"));
+  const review = feeds.filter(f => f.level === "review").map(f => f.id);
+  console.log("本地快照预检", new Date(now).toISOString(), "来源", feeds.length, "待复核", review.length, review.join("、"));
+  blockers.push(...verifySnapshot(manifest, read, now));
+  const cache = read("translations");
+  const synced = id => manifest.sources.find(s => s.id === id)?.state?.lastSyncAt;
+  if (!manifest.htsFetchedAt || manifest.htsFetchedAt !== synced("htsStatus") ||
+      cache.sourceGeneratedAt !== manifest.htsFetchedAt)
+    blockers.push("中文词库与 HTS 全量快照版本不符");
+  if (!cache.generatedAt || cache.generatedAt !== synced("translations"))
+    blockers.push("中文词库时间与清单不一致");
+  if (blockers.length) throw new Error("本地快照预检未通过\n" + blockers.join("\n"));
+}
 const integrity = inspectSources(manifest);
 const late = dueScopes(manifest, Date.parse(manifest.generatedAt) + 48 * 3600000);
 for (const key of ["hts","policyRules","section232","adcvd","epaFlags","fdaFlags","section122","cotton"]) assert.ok(late.includes(key));
@@ -31,7 +52,14 @@ const keys = row => JSON.stringify([row.htsno, row.general, row.special, row.oth
 let total = 0;
 let cursor = 0;
 for (const [chapter] of manifest.chapters) {
-  const rows = read("chapters/" + chapter).value;
+  const data = read("chapters/" + chapter);
+  const rows = data.value;
+  if (preflight) {
+    // Chapter 91 includes extra reporting numbers derived from statistical note 1.
+    const derived = chapter === "91" ? rows.filter(row => row.derivedFromChapterNote).length : 0;
+    assert.equal(data.chapter, chapter, "Chapter file mismatch for " + chapter);
+    assert.equal(data.count, rows.length - derived, "Unexpected source row count for " + chapter);
+  }
   total += rows.length;
   for (const { row } of buildClassificationCandidates(rows)) {
     if (row.htsno) assert.equal(keys(index[cursor++]), keys(row), "Search disagrees with chapter for " + row.htsno);
@@ -111,4 +139,5 @@ const current = mpfSchedule(easternDay());
 if (!current || Date.parse(current.through) - Date.now() < 60 * 86400000) {
   console.warn("::warning::Check CBP fiscal-year notice for formal MPF class 499.");
 }
+if (preflight) assert.deepEqual(read("manifest"), manifestAtStart, "核对过程中本地清单发生变化，请重新预检");
 console.log("Integrity checks passed:", manifest.chapters.length, "chapters,", total, "rows,", cursor, "search records,", ids.size, "sources.");

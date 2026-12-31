@@ -1,10 +1,11 @@
+import { reviewLegacyCodes } from "../public/adcvd-index.js";
 import { flagAudit, flagGroups } from "../public/flag-evidence.js";
 import { latestReference } from "../public/case-review.js";
 import { depositAudit } from "../public/deposit-review.js";
 import { scopeAudit } from "../public/adcvd-evidence.js";
 import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { china301Note20gSeatingOverrides } from "./note20g.js";
-import { transfers } from "../public/hts-transfers.js";
+import { transfers, caseTransfers } from "../public/hts-transfers.js";
 import { readFileSync } from "node:fs";
 import { isUsableChineseDescription } from "../public/description-helper.js";
 
@@ -180,7 +181,7 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
     const audit = checks[id];
     audit.review = audit.unmatched.map(code => ({
-      transfer: transfers.find(t => t.previous === code && t.current.every(h => prefixes.has(h))),
+      transfer: (id==="adcvdLocal" ? caseTransfers : transfers).find(t => t.previous === code && t.current.every(h => prefixes.has(h))),
       code, siblings: code.length === 10 ? [...(children.get(code.slice(0,8)) || [])] : [],
       ...(id === "adcvdLocal" ? {cases: unique(ad.entries.filter(e=>e.htsDigits===code).flatMap(e=>e.caseNumbers))} : {})
     }));
@@ -224,14 +225,19 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
   const sorted = ["缺直接线索","仅同案八位线索","仅同案有现行号","同案同六位","同案同八位","有换号表","已有别名"];
   checks.adcvdLocal.review.sort((a,b)=>sorted.indexOf(a.category)-sorted.indexOf(b.category));
   checks.adcvdLocal.categories = sorted.map(label=>({label,count:checks.adcvdLocal.review.filter(r=>r.category===label).length}));
+  reviewLegacyCodes(checks.adcvdLocal,ita,prefixes,ad.entries);
+  const history = checks.adcvdLocal;
+  const linkedHistory = history.review.filter(row=>row.transfer);
+  history.routes = {
+    total:linkedHistory.length,
+    partial:linkedHistory.filter(row=>!row.independent && row.successors.some(s=>s.current.length)).length,
+    missing:linkedHistory.filter(row=>!row.independent && !row.successors.some(s=>s.current.length)).length,
+    unresolved:history.review.length-linkedHistory.length
+  };
   const legacy = checks.fdaFlags.review.find(r => r.code === "1901108500");
-  if (legacy) {
-    const flags = read("fda-flags").codes;
-    const current = [...prefixes].filter(h => h.length === 10 && h.startsWith("190110"));
-    const hits = current.filter(k => flags[k]?.some(r => r.flag === "FD4")).length;
-    legacy.archive = "https://www.usitc.gov/publications/docs/tata/hts/bychapter/0600c19.pdf#page=5";
-    legacy.note = "历史税号，未确认直接后续号。现行 1901.10 下 " + current.length +
-      " 个十位税号中 " + hits + " 个在第三方表独立列有 FD4。";
+  if (legacy?.transfer) {
+    legacy.archive = "https://www.usitc.gov/publications/tariff_affairs/pub4653.pdf#page=33";
+    legacy.note = "USITC 2017 对照表列出新旧号关系。仅按后续号本身的记录提示 FDA 标记。";
   }
   checks.policyRules.notices = policy.alerts.filter(a => a.severity === "info").map(a=>({
     title:a.message,url:a.sourceUrl,date:a.publicationDate,
@@ -243,7 +249,7 @@ export function inspectSources(manifest, now = Date.now(), read = readDefault) {
     checks.policyRules.warning = "";
   for (const id of ["section232","adcvdLocal","fdaFlags","epaFlags"]) {
     const a = checks[id], n = a.review.filter(r => r.transfer).length;
-    if (n) a.summary += " · 已查明换号 " + n + " 项" + (a.independent != null
+    if (n) a.summary += (id==="adcvdLocal" ? " · 有换号路径 " : " · 已查明换号 ") + n + " 项" + (a.independent != null
       ? "，其中 " + a.independent + " 项的后续号均有独立记录" : "，适用范围待核");
   }
   return checks;

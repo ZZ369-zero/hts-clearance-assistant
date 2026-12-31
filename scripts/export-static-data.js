@@ -13,12 +13,11 @@ import { fileURLToPath } from "node:url";
 import {
   buildClassificationCandidates,
   getDeterministicDescriptionZh,
-  getExactDescriptionZh,
   getPreferredDescriptionZh,
   isUsableChineseDescription
 } from "../public/description-helper.js";
 import { buildLegacyForcedLabor301Snapshot, buildPolicyRulesSnapshot } from "./policy-rule-monitor.js";
-import { lookupGlossary } from "./description-glossary.js";
+import { loadFixedTranslations, lookupGlossary } from "./description-glossary.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -177,13 +176,14 @@ main().catch((error) => {
 async function main() {
   await mkdir(chaptersDir, { recursive: true });
 
+  const selected = expandScope(scope);
+  const offline = selected.length===1 && selected[0]==="translations";
   let server = null;
-  if (!process.env.STATIC_EXPORT_BASE_URL) {
-    server = await startServer();
-  }
-
   try {
-    await waitForServer();
+    if (!offline) {
+      if (!process.env.STATIC_EXPORT_BASE_URL) server = await startServer();
+      await waitForServer();
+    }
     const manifest = await readJsonSafe(path.join(dataDir, "manifest.json"), {
       generatedAt: "",
       chapters: [],
@@ -191,7 +191,6 @@ async function main() {
       counts: {},
       sources: []
     });
-    const selected = expandScope(scope);
     const previousCounts = { ...manifest.counts };
     const previousPolicies = await policyKeys(selected).catch(error => {
       if (error.code !== "ENOENT") throw error;
@@ -1002,13 +1001,7 @@ function sanitizeAdCvdSnapshot(data) {
 async function exportTranslations(manifest) {
   console.log("Building verified description translation cache...");
   const old = JSON.parse(await readFile(path.join(dataDir, "translations.json"), "utf8"));
-  const corrections = JSON.parse(await readFile(path.join(__dirname, "reviewed-descriptions.json"), "utf8"));
-  for (const [en, zh] of Object.entries(corrections)) {
-    const digits = text => (text.match(/\d+(?:\.\d+)*/g) || []).sort().join("|");
-    if (!en.trim() || typeof zh !== "string" || !isUsableChineseDescription(zh, en) || digits(en) !== digits(zh)) {
-      throw new Error(`Invalid reviewed translation for ${en}`);
-    }
-  }
+  const fixed = await loadFixedTranslations();
   if (!old.values || !manifest.chapters?.length) throw new Error("Missing translations or HTS manifest.");
   const rows = [];
   for (const [chapter] of manifest.chapters || []) {
@@ -1033,11 +1026,11 @@ async function exportTranslations(manifest) {
       continue;
     }
     descriptions.add(description);
-    const exact = getExactDescriptionZh(row) || corrections[description];
+    const exact = fixed(description);
     const deterministic = getDeterministicDescriptionZh(row);
     const draft = !values[description] || methods[description] === "local-glossary"
       ? lookupGlossary(description) : "";
-    const translation = exact || draft || values[description] || deterministic || getPreferredDescriptionZh(row) || "";
+    const translation = exact || draft || values[description] || deterministic || getPreferredDescriptionZh({description,descriptionZh:row.descriptionZh}) || "";
     if (isUsableChineseDescription(translation, description)) {
       values[description] = translation;
       methods[description] = exact

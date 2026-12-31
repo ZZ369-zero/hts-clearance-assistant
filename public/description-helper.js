@@ -27,6 +27,16 @@ const htsDescriptionOverrides = new Map([
 
 // Match full English descriptions so amended wording re-enters translation review.
 const englishDescriptionOverrides = new Map([
+  ["dust collection and air purification equipment", "除尘及空气净化设备"],
+  ["filtering or purifying machinery and apparatus for gases", "气体过滤或净化机械及装置"],
+  ["other plates, sheets, film, foil and strip, of plastics", "其他塑料板、片、膜、箔及扁条"],
+  ["sacks and bags (including cones)", "袋及包（包括锥形袋）"],
+  ["of polymers of ethylene", "乙烯聚合物制"],
+  ["of other plastics", "其他塑料制"],
+  ["other machines and mechanical appliances", "其他机器及机械器具"],
+  ["other printers, copying machines and facsimile machines, whether or not combined", "其他打印机、复印机及传真机，不论是否组合"],
+  ["mechanical appliances (whether or not hand operated) for projecting, dispersing or spraying liquids or powders; fire extinguishers, whether or not charged; spray guns and similar appliances; steam or sand blasting machines and similar jet projecting machines; parts thereof",
+    "喷射、散布或喷雾液体或粉末的机械器具（不论是否手动）、灭火器（不论是否装药）、喷枪及类似器具、蒸汽喷射机、喷砂机及类似喷射机械，以及上述产品的零件"],
   ["handtools of the following kinds and base metal parts thereof: spades, shovels, mattocks, picks, hoes, forks and rakes; axes, bill hooks and similar hewing tools; secateurs and pruners of any kind; scythes, sickles, hay knives, hedge shears, timber wedges and other tools of a kind used in agriculture, horticulture or forestry",
     "下列手工工具及其贱金属零件：锹、铲、鹤嘴锄、镐、锄、叉及耙，斧、钩镰及类似砍伐工具，各种修枝剪，大镰刀、小镰刀、切草刀、绿篱剪、劈木楔及其他农业、园艺或林业用工具"],
   ["spades and shovels, and parts thereof", "锹、铲及其零件"],
@@ -226,10 +236,9 @@ export function getDeterministicDescriptionZh(row = {}) {
   const normalized = description
     .replace(/\bCAS Nos?\.\s*/gi, "CAS号 ")
     .replace(/\bpercent by weight\b/gi, "重量百分比")
-    .replace(/\bmore than\b/gi, "超过")
-    .replace(/\bover\b/gi, "超过")
+    .replace(/\bnot (?:more than|over)\b/gi, "不超过")
     .replace(/\bnot less than\b/gi, "不少于")
-    .replace(/\bnot more than\b/gi, "不超过")
+    .replace(/\b(?:more than|over)\b/gi, "超过")
     .replace(/\bcontaining\b/gi, "含有")
     .replace(/\bmixtures?\b/gi, "混合物")
     .replace(/\(provided (?:for )?in subn?heading ([\d.]+)\)/gi, "（归入子目 $1）")
@@ -263,12 +272,19 @@ export function isUsableChineseDescription(value, english = "") {
     return false;
   }
 
+  // A generic label can erase the only identifying parent of an "Other" leaf.
+  if (english && /^(?:其[他它余]|其[他它]的)[：:。.]?$/.test(text) &&
+      !/^other\s*[:.]?$/i.test(english.trim())) return false;
+
   const chineseCount = (text.match(/[\u3400-\u9fff]/g) || []).length;
-  if (isStructuredChemicalChinese(text)) {
-    return chineseCount >= 3;
+  // Only the source-bound, reproducible chemical format may retain English prose.
+  if (text.startsWith("化学品/专用化合物：")) {
+    return Boolean(english) && text === getDeterministicDescriptionZh({description:english});
   }
 
-  const prose = text.replace(/[（(]\s*(([A-Z][a-z]+) (?:spp\.?|[a-z]+))\s*[)）]/g,
+  const prose = text
+    .replace(/^[IVXLCDM]+[.]\s*/,(part)=>english.startsWith(part.trim()) ? "" : part)
+    .replace(/[（(]\s*(([A-Z][a-z]+) (?:spp\.?|[a-z]+))\s*[)）]/g,
     (match, name, genus) => genera.has(genus) && english.includes(name) ? "" : match);
   const englishWords = prose.match(/[A-Za-z][A-Za-z-]{1,}/g) || [];
   const unexplainedWords = englishWords.filter((word) => !allowedEnglishTokens.has(word.toLowerCase()));
@@ -296,10 +312,6 @@ function isChemicalLikeDescription(description) {
   }
   const chemicalTerms = text.match(/\b(?:acid|amine|amide|azole|benz|bromo|carbam|chloride|chloro|cyano|diox|ester|ethyl|fluoro|hydroxy|methoxy|methyl|oxide|phenoxy|phenyl|phosph|propyl|sulfate|sulfide|sulfon|thiaz|triazo|yl)\b/gi) || [];
   return chemicalTerms.length >= 2 && /\(provided (?:for )?in subn?heading [\d.]+\)/i.test(text);
-}
-
-function isStructuredChemicalChinese(value) {
-  return /(?:化学品|化合物|CAS号)/.test(String(value || ""));
 }
 
 export function buildClassificationCandidates(rows = []) {

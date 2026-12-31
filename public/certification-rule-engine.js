@@ -1,4 +1,4 @@
-import { checkedFlagNotice, listUrl } from "./flag-evidence.js?v=20261230-5";
+import { checkedFlagNotice, listUrl } from "./flag-evidence.js?v=20261231-15";
 import { certificationCatalog } from "./certification-catalog.js?v=20261229-2";
 
 const statusMeta = {
@@ -38,7 +38,7 @@ export function matchCertificationRules(row, context = {}) {
     })
     .filter(Boolean);
   const epaFlagMatches = matchEpaFlagRules(htsDigits, context?.epaFlags);
-  const fdaFlagMatches = matchFdaFlagRules(htsDigits, context?.fdaFlags, context?.fdaReview);
+  const fdaFlagMatches = matchFdaFlagRules(htsDigits, context?.fdaFlags, context?.fdaReview, context?.now);
 
   return [...epaFlagMatches, ...fdaFlagMatches, ...catalogMatches]
     .filter((item, index, matches) => {
@@ -110,7 +110,7 @@ function getEpaFlagGuidance(flag, snapshot) {
   };
 }
 
-function matchFdaFlagRules(htsDigits, snapshot, review) {
+function matchFdaFlagRules(htsDigits, snapshot, review, now) {
   if (!htsDigits || !snapshot?.codes) {
     return [];
   }
@@ -126,7 +126,7 @@ function matchFdaFlagRules(htsDigits, snapshot, review) {
     const meta = snapshot.flags?.[flag] || {};
     const datasetDate = meta.datasetDate || "";
     const listDescription = String(record.description || "").trim();
-    const notice = !broad && checkedFlagNotice(snapshot,htsDigits,flag,review);
+    const notice = !broad && checkedFlagNotice(snapshot,htsDigits,flag,review,now);
     const label = ({FD1:"是否需要 FDA 入境数据取决于用途", FD2:"非食品入境数据提示",
       FD3:"是否需要食品预先通知取决于用途", FD4:"食品预先通知和入境数据提示"})[flag];
     const sourceNote = notice ? "该标记与所引 CBP 历史公告一致，仍需核对申报当日 ACE 要求。" :

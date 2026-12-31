@@ -53,6 +53,26 @@ foreach ($docket in $pins.Keys) {
                   'inactiveDate','messageDate','messageNumber','statusCode','statusDesc','type'
         @{header=($header | Select-Object -Property $fields); text=$body.text} | ConvertTo-Json -Depth 8 |
             Set-Content -LiteralPath (Join-Path $cache "m$($pin.message).json") -Encoding utf8
+        # The same public scope decision covers both aluminum orders. Verify
+        # its full text once and its listing independently for each docket.
+        if ($pin.scopeRuling) {
+            $rule = $pin.scopeRuling
+            if ($rule.imn -notmatch '^\d+$' -or $rule.message -notmatch '^\d{7}$') { throw "Invalid scope reference" }
+            $target = Join-Path $cache "m$($rule.message).json"
+            if (!(Test-Path -LiteralPath $target)) {
+                $scopeHeader = Read-PublicInstruction "getMessageHeaderDetails/$($rule.imn)"
+                if ($scopeHeader.accessType -ne 'Public' -or $scopeHeader.messageNumber -ne $rule.message) {
+                    throw "Scope message not publicly verifiable"
+                }
+                $scopeText = ''
+                if ($scopeHeader.statusDesc -eq 'Active' -and !$scopeHeader.inactiveDate) {
+                    $scopeText = (Read-PublicInstruction "getMsgBody/$($rule.imn)").text
+                    if (!$scopeText) { throw "Missing scope ruling" }
+                }
+                @{header=($scopeHeader | Select-Object -Property ($fields + 'subtype')); text=$scopeText} |
+                    ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $target -Encoding utf8
+            }
+        }
         Write-Output "$docket $($pin.message)"
     } catch {
         if (!$Monitor) { throw }

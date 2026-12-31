@@ -1,10 +1,11 @@
+import { buildItaIndex, caseSources, reviewLegacyCodes } from "../public/adcvd-index.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { addItaCases } from "../public/adcvd-scope.js";
 import { scopeEvidence, scopeAudit } from "../public/adcvd-evidence.js";
 import { noticeFor, dispositionFor } from "../public/notice-hts.js";
 import { pendingCodes } from "../public/source-health.js";
-import { transferAlerts, transferEvidence, compareNoteCoverage, noteLabels, notePdf, chapter99Pdf } from "../public/hts-transfers.js";
+import { caseTransfers, splitGuide, transferAlerts, review232Transfers, transferEvidence, compareNoteCoverage, noteLabels, notePdf, chapter99Pdf } from "../public/hts-transfers.js";
 import { inspectSources } from "./source-integrity.js";
 import { exclusionBulletins, section232Review } from "./official-review.js";
 
@@ -85,6 +86,88 @@ for(const row of checks.adcvdOfficial.scopeRows) {
 const ad = checks.adcvdLocal;
 assert.equal(ad.categories.reduce((n,r)=>n+r.count,0),ad.unmatched.length);
 assert.equal(new Set(ad.review.map(r=>r.code)).size,ad.unmatched.length);
+assert.equal(pendingCodes(ad).length+ad.independent,ad.unmatched.length);
+const active = new Set(["44121005","4412100500","4412100501","7317001000"]);
+const indexed = buildItaIndex(paired,active);
+assert.deepEqual(indexed.lookup("4412100501").map(x=>x.case),["C-570-212"]);
+assert.deepEqual(indexed.lookup("4412100599"),[]);
+assert.deepEqual(indexed.lookup("44121005"),[]);
+assert.equal(indexed.exact.get("4412100500").size,1);
+assert.throws(()=>caseSources({entries:[]},{cases:[]}),/均不可用/);
+function linked(cases,ids=["A-570-211"],code="4412100500",patch={}) {
+  const row={cases:ids,transfer:{current:[code]}};
+  const audit={review:[row],summary:""};
+  reviewLegacyCodes(audit,{cases,...patch},active,localRows);
+  return row.independent;
+}
+assert.ok(linked(paired.cases));
+assert.ok(!linked(paired.cases,["A-570-211","C-570-212"]),"A prefix alone cannot confirm an exact successor");
+assert.ok(!linked([{...paired.cases[0],retained:true}]));
+assert.ok(!linked(paired.cases,undefined,undefined,{discoveryError:"offline"}));
+assert.ok(!linked(paired.cases,undefined,"4412100501"));
+assert.ok(!linked([nail],["A-570-909"],"7317001000"),"An exclusion cannot resolve a potential duty link");
+assert.ok(ad.itaIndex.links >= ad.itaIndex.codes && ad.itaIndex.codes > 0);
+const readableCodes=new Set(read("hts-search-index").value.map(r=>String(r.htsno).replace(/\D/g,"")));
+assert.equal(ad.itaIndex.links,new Set(ita.cases.flatMap(r=>r.codes
+  .filter(code=>readableCodes.has(code)).map(code=>r.case+"/"+code))).size);
+// Transfer evidence is never an alias, an exoneration or a cash-deposit rate.
+assert.equal(ad.routes.total+ad.routes.unresolved,ad.unmatched.length);
+assert.equal(ad.routes.total,ad.independent+ad.routes.partial+ad.routes.missing);
+assert.equal(new Set(caseTransfers.map(r=>r.previous)).size,caseTransfers.length);
+assert.equal(splitGuide("9403901085").disputed,true);
+assert.deepEqual(splitGuide("9403901085").options,[]);
+assert.equal(splitGuide("94039010"),null);
+for (const row of ad.review.filter(r=>r.transfer)) {
+  const guide=splitGuide(row.code);
+  assert.ok(guide?.url.startsWith("https://www.usitc.gov/"));
+  assert.deepEqual(guide.options.map(o=>o.code),row.transfer.current);
+  assert.equal(new Set(row.transfer.current).size,row.transfer.current.length);
+  assert.ok(guide.options.every(o=>/^\d{10}$/.test(o.code) && readableCodes.has(o.code) && o.label));
+  for (const s of row.successors) {
+    assert.deepEqual([...s.current,...s.missing].sort(),[...row.cases].sort());
+    const alerts=transferAlerts(s.code,[{id:"adcvdLocal",audit:ad}]);
+    assert.equal(alerts.some(a=>a.previous===row.code),!!guide.caution || !s.complete);
+    for (const id of s.current) {
+      const record=ita.cases.find(r=>r.case===id);
+      assert.ok(record && !record.retained && !ita.failed?.[id]);
+      assert.ok(record.codes.includes(s.code) || scopeEvidence(record,s.code)?.type==="scope");
+    }
+  }
+}
+for (const [previous,expected] of [
+  ["0306.17.00.03",["0306170004","0306170017"]],["0306170040",["0306170041","0306170042"]],
+  ["7306305025",["7306305026","7306305027"]],["7604293010",["7604293030","7604293060","7604293090"]],
+  ["9403908041",["9403999040","9403999045"]],["9401905081",["9401999030","9401999040","9401999085"]],
+  ["8708295060",["8708295150","8708295190"]],["8517700000",["8517710000","8517790000"]]
+]) assert.deepEqual(splitGuide(previous).options.map(o=>o.code),expected);
+assert.match(splitGuide("9401905081").caution,/重复旧号/);
+assert.deepEqual(transferAlerts("7306305026",[{id:"section232",audit:ad}]),[]);
+assert.deepEqual(transferAlerts("0306170004",[{id:"fdaFlags",audit:ad}]),[]);
+assert.equal(linked([...paired.cases,paired.cases[0]]),false);
+assert.equal(linked(paired.cases,undefined,undefined,{failed:{"A-570-211":"timeout"}}),false);
+const pipeIds=["A-570-910","C-570-911"];
+const freshPipe={case:pipeIds[1],codes:["7306305026","7306305027"]};
+const pipeRow={code:"7306305025",cases:pipeIds,transfer:caseTransfers.find(t=>t.previous==="7306305025")};
+const pipeAudit={review:[pipeRow],unmatched:[pipeRow.code],summary:""};
+const pipeSnapshot={cases:[{case:pipeIds[0],codes:["7306305025"]},freshPipe]};
+const pipeActive=new Set(freshPipe.codes);
+reviewLegacyCodes(pipeAudit,pipeSnapshot,pipeActive,[]);
+const partial=transferAlerts("7306305026",[{id:"adcvdLocal",audit:pipeAudit}])[0];
+assert.deepEqual(partial.currentCases,["C-570-911"]);
+assert.deepEqual(partial.missing,["A-570-910"]);
+assert.deepEqual(addItaCases("7306305026",[],pipeSnapshot).flatMap(x=>x.caseNumbers),["C-570-911"]);
+assert.deepEqual(pendingCodes(pipeAudit),["7306305025"]);
+pipeSnapshot.cases[0].codes=freshPipe.codes;
+reviewLegacyCodes(pipeAudit,pipeSnapshot,pipeActive,[]);
+assert.equal(pipeAudit.independent,1);
+pipeSnapshot.cases[1].retained=true;
+reviewLegacyCodes(pipeAudit,pipeSnapshot,pipeActive,[]);
+assert.equal(pipeAudit.independent,0);
+delete pipeRow.transfer;
+reviewLegacyCodes(pipeAudit,pipeSnapshot,pipeActive,[]);
+assert.equal(pipeRow.successors,undefined);
+assert.deepEqual(pendingCodes(pipeAudit),["7306305025"]);
+console.log("AD/CVD historical routes verified",ad.routes,"all successors independently listed",ad.independent);
 const archive = read("annex-ii-official").comparison;
 assert.equal(checks.section122.comparison.length,archive.added.length+archive.removed.length);
 for (const r of checks.section122.comparison) assert.ok(r.total>=r.matched && r.matched>=r.conditional);
@@ -102,9 +185,15 @@ const fake = read("fda-flags");
 fake.codes["0811905200"] = [{flag:"FD4"}];
 fake.codes["0811905210"] = [{flag:"FD4"}];
 fake.codes["0811905290"] = [{flag:"FD1"}];
+fake.codes["1901108500"] = [{flag:"FD4"}];
+delete fake.codes["1901104400"];
 const fda = inspectSources(manifest,Date.now(),n=>n==="fda-flags"?fake:read(n)).fdaFlags;
 const sources = [{id:"fdaFlags", audit:fda}];
 assert.ok(pendingCodes(fda).includes("0811905200"));
+assert.equal(transferAlerts("1901104400",sources)[0].previous,"1901108500");
+assert.deepEqual(transferAlerts("1901104400",sources)[0].missing,["FD4"]);
+assert.deepEqual(transferAlerts("1901104900",sources),[]);
+assert.equal(fake.codes["1901104400"],undefined);
 assert.deepEqual(transferAlerts("0811905210",sources),[]);
 assert.deepEqual(transferAlerts("0811905290",sources)[0].missing,["FD4"]);
 assert.deepEqual(fake.codes["0811905290"],[{flag:"FD1"}]);
@@ -130,6 +219,19 @@ assert.deepEqual(compare("8413919010","8413919015").present,[]);
 assert.equal(compare("8413919010","8413919011"),null);
 assert.match(notePdf(release),/release=2026HTSRev24&/);
 assert.equal(notePdf("bad&filename=a"),null);
+const localComplete = {unmatched:["8479909596"],review:[{code:"8479909596",independent:true,
+  successors:[{code:"8479909510",complete:true,missing:[],current:["9903.82.03"]}]}]};
+const disagree = review232Transfers(localComplete,evidence);
+assert.equal(disagree.independent,0,"Local overlap must not conceal a missing aluminum note");
+assert.deepEqual(disagree.pending232[0].missing,["16(c)(ix)"]);
+assert.deepEqual(disagree.pending232[0].present,["16(c)(x)"]);
+assert.equal(transferAlerts("8479909510",[{id:"section232",audit:disagree}]).length,1);
+assert.equal(localComplete.review[0].successors[0].complete,true);
+const duplicate = review232Transfers({review:["8413919055","8413919060"].map(code=>({
+  code,successors:[{code:"8413919044",complete:false}]}))},null);
+assert.equal(duplicate.pending232.length,1);
+assert.deepEqual(duplicate.pending232[0].previous,["8413919055","8413919060"]);
+assert.deepEqual(duplicate.pending232[0].missing,[]);
 assert.equal(transferEvidence(check,release,now+14*3600000),null);
 assert.equal(transferEvidence(check,release,now-61000),null);
 for (const patch of [{release:"2026HTSRev25"},{url:"invalid"},{checkedAt:"bad"},{failedAt:check.checkedAt},{byCode:{}}])
@@ -256,12 +358,12 @@ for (const [id,table] of Object.entries({...depositTables,...instructionTables})
     assert.equal(tableFor(reviewed(record,{...sourceSnapshot,...patch})),null,id);
   }
 }
-assert.deepEqual([fixtures.length,namedRows,groupRows,verifiedRows],[54,388,39,386]);
+assert.deepEqual([fixtures.length,namedRows,groupRows,verifiedRows],[56,412,39,410]);
 const fixtureSnapshot={...sourceSnapshot,cases:fixtures,withoutHts:[]};
 const cbpIndex=buildCaseIndex({entries:[]},fixtureSnapshot,[]);
 const reviewOf=id=>cbpIndex.find(r=>r.id===id).deposit;
 const audit=depositAudit(fixtureSnapshot,latestReference);
-assert.deepEqual([audit.available,audit.named,audit.paused,audit.stopped.map(r=>r.id)],[53,388,[],["C-570-221"]]);
+assert.deepEqual([audit.available,audit.named,audit.paused,audit.stopped.map(r=>r.id)],[55,412,[],["C-570-221"]]);
 assert.equal(filterCaseIndex(cbpIndex,"6331401")[0].id,"C-570-221");
 assert.equal(filterCaseIndex(cbpIndex,"6335406","Hangzhou Ailong")[0].id,"C-570-915");
 assert.equal(filterCaseIndex(cbpIndex,"C570915004")[0].id,"C-570-915");
@@ -277,6 +379,27 @@ assert.equal(companyRows(reviewOf("A-570-044"),"Sanmei")[0].retired,"A-570-044-0
 assert.equal(companyRows(reviewOf("A-570-601"),"Shanghai Tainai")[0].retired,"A-570-601-036");
 assert.equal(companyRows(reviewOf("A-570-992")).length,0);
 assert.equal(filterCaseIndex(cbpIndex,"A-557-992-000").length,0);
+const extrusionAd=reviewOf("A-570-967"),extrusionCvd=reviewOf("C-570-968");
+assert.deepEqual(filterCaseIndex(cbpIndex,"6296403").map(r=>r.id),["A-570-967","C-570-968"]);
+assert.deepEqual(filterCaseIndex(cbpIndex,"6296403","Ningbo Lianda Winch").map(r=>r.id),["C-570-968"]);
+assert.equal(filterCaseIndex(cbpIndex,"A-201-994-000").length,0);
+assert.equal(filterCaseIndex(cbpIndex,"C-201-995-000").length,0);
+assert.equal(companyRows(extrusionAd).length,18);
+assert.equal(companyRows(extrusionCvd).length,6);
+assert.ok(companyRows(extrusionAd).every(r=>r.exporter && r.percent==="86.01" && r.caseId==="A-570-967-000" && !r.retired));
+assert.ok(companyRows(extrusionCvd).every(r=>r.company && r.percent==="164.29" && r.producerOrExporter && r.adverse));
+assert.equal(companyRows(extrusionAd,"A-570-967-000","Not listed here").length,0);
+assert.equal(companyRows(extrusionAd,"Ningbo Lianda Winch").length,0);
+assert.equal(companyRows(extrusionCvd,"C-570-968-163","Ningbo Lianda Winch").length,1);
+assert.equal(companyRows(extrusionCvd,"C-570-968-162","Ningbo Lianda Winch").length,0);
+for (const id of ["A-570-967","C-570-968"]) {
+  const copy=structuredClone(fixtureSnapshot);
+  Object.assign(copy.cbpStatus.cases[id],{status:"changed",related:"6296403"});
+  const row=reviewed(fixtures.find(r=>r.case===id),copy);
+  assert.equal(tableFor(row),null);
+  assert.match(row.paused,/范围裁定.*6296403/);
+  assert.deepEqual(companyRows(row),[]);
+}
 const target=fixtures.find(r=>r.case==="C-570-915");
 const stamp=Date.parse(verifiedAt);
 for (const [delay,status,blocked] of [[0,"ok",false],[18,"due",false],[36,"stale",true]]) {
@@ -291,7 +414,7 @@ for (const patch of [{status:"inactive"},{status:"newer",related:"1234567"},{sta
   Object.assign(copy.cbpStatus.cases[target.case],patch);
   const summary=cbpSummary(copy.cbpStatus);
   assert.equal(summary.blocked,1);
-  assert.equal(depositAudit(copy,latestReference).available,52);
+  assert.equal(depositAudit(copy,latestReference).available,54);
   const row=reviewed(target,copy);
   assert.equal(tableFor(row),null);
   assert.deepEqual(companyRows(row),[]);
@@ -337,9 +460,9 @@ assert.equal(depositTables["C-570-212"].rows.length,12);
 assert.equal(depositTables["C-570-210"].rows[0].footnote,"10");
 const sample={...sourceSnapshot,cases:[],withoutHts:[validatedTruck]};
 const account = depositAudit(sample,latestReference);
-assert.deepEqual([account.available,account.named,account.paused.length],[1,17,53]);
+assert.deepEqual([account.available,account.named,account.paused.length],[1,17,55]);
 assert.equal(depositAudit({...sample,discoveryError:true},latestReference).available,0);
-assert.equal(checks.adcvdOfficial.deposits.available+checks.adcvdOfficial.deposits.paused.length+checks.adcvdOfficial.deposits.stopped.length,54);
+assert.equal(checks.adcvdOfficial.deposits.available+checks.adcvdOfficial.deposits.paused.length+checks.adcvdOfficial.deposits.stopped.length,56);
 assert.equal(checks.adcvdOfficial.deposits.available,index.filter(r=>tableFor(r.deposit)).length);
 assert.equal(tableFor(reviewed(validatedTruck,{...sourceSnapshot,discovery:{through:"2027-02-30"}})),null);
 const productProof=addItaCases("8708295150",[],sample)[0];
@@ -350,4 +473,4 @@ const searchable=buildCaseIndex({entries:[]},sample,[{htsno:"8708.29.5150"}]);
 assert.equal(filterCaseIndex(searchable,"8708295150","Ningbo Scarman").length,1);
 assert.equal(filterCaseIndex(searchable,"C-570-224","Ningbo Scarman").length,0);
 assert.equal(filterCaseIndex(searchable,"","Unknown company").length,0);
-console.log("Reviewed deposit evidence: 54 CBP messages, 53 tables, 388 named records, 39 groups, corrected roles and invalidation passed.");
+console.log("Reviewed deposit evidence: 56 primary CBP messages plus 1 joint ruling, 55 tables, 412 named records, 39 groups, corrected roles and invalidation passed.");

@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 import {
   buildClassificationCandidates,
   getDeterministicDescriptionZh,
-  getExactDescriptionZh,
   isUsableChineseDescription
 } from "../public/description-helper.js";
+
+import { loadFixedTranslations } from "./description-glossary.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -93,13 +94,14 @@ const calibratedBeforeRun = Object.values(methods).filter(isCalibratedMethod).le
 
 let deterministicAccepted = 0;
 let deterministicNew = 0;
+const fixed = await loadFixedTranslations();
 for (const item of descriptions.values()) {
-  if (isCalibratedMethod(methods[item.description])) {
+  const exact = fixed(item.description);
+  if (isCalibratedMethod(methods[item.description]) && (!exact || values[item.description]===exact)) {
     continue;
   }
-  const exact = getExactDescriptionZh(item);
   const deterministic = exact || getDeterministicDescriptionZh(item);
-  if (deterministic && isUsableChineseDescription(deterministic)) {
+  if (deterministic && isUsableChineseDescription(deterministic, item.description)) {
     if (!isUsableChineseDescription(values[item.description], item.description)) {
       deterministicNew += 1;
     }

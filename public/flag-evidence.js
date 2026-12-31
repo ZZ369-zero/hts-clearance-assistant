@@ -4,6 +4,7 @@ export const listUrl = flag=>"https://syslp.customsinfo.com/Sections/ResearchToo
 
 export const flagNotices = [
   ["64812375","3dcf557","2025-04-21",[["","FD3","2702100000"]]],
+  ["65047297","3e08b01","2025-05-15",[["FD3","FD1","0301110090 0511910010"]]],
   ["67032615","3fed627","2025-12-08",[["FD2","FD1","2941102000"]]],
   ["68290408","4120768","2026-04-08",[["FD3","FD2","3001900150"]]],
   ["69324417","421ce81","2026-07-23",[["FD2","FD1","2941500000"]]],
@@ -14,28 +15,51 @@ export const flagNotices = [
   ["65868872","3ed1448","2025-08-08",[]]
 ].map(([id,slug,date,groups])=>({id,date,groups,url:"https://content.govdelivery.com/accounts/USDHSCBP/bulletins/"+slug}));
 
-export function flagReviewIssue(id, review, generatedAt, now=Date.now()) {
+// CSMS 68290408 covers both agencies, with exact HTS changes for FDA only.
+const epaStatements = {
+  "65868872":"EP3、EP5 类别说明，未公布对应的逐号清单",
+  "68290408":"EP5 和 EP7 合计移除 8 个、增加 19 个标记，另增加 1 个 EP6。公告未逐号列明 EPA 变更。"
+};
+export function noticesFor(id) {
+  if (id==="epaFlags") return flagNotices.filter(n=>epaStatements[n.id])
+    .map(n=>({...n,groups:[],statement:epaStatements[n.id]})).sort((a,b)=>a.date.localeCompare(b.date));
+  return id==="fdaFlags" ? flagNotices.filter(n=>n.groups.length) : [];
+}
+
+export function flagReviewIssue(id, review, snapshot, now=Date.now()) {
   if (!flagGroups[id]) return "";
+  const ttl = 14*3600000;
   const age = now - Date.parse(review?.checkedAt);
-  if (review?.failedAt || !Number.isFinite(age) || age < -60000 || age >= 14*3600000) return "官方核查待更新";
-  if (!generatedAt || review.sourceGeneratedAt !== generatedAt) return "源表版本待核";
-  const notices = flagNotices.filter(n=>Boolean(n.groups.length)===(id==="fdaFlags"));
-  if (review.failedBulletins?.length || notices.some(n=>!review.bulletinIds?.includes(n.id))) return "CBP 公告待核";
+  if (review?.failedAt || !Number.isFinite(age) || age < -60000 || age >= ttl) return "官方核查待更新";
+  const fetched = Date.parse(snapshot?.generatedAt);
+  if (!Number.isFinite(fetched) || now-fetched >= ttl || fetched > Math.min(now,Date.parse(review.checkedAt))+60000 ||
+      snapshot.retainedPreviousRows ||
+      review.sourceGeneratedAt !== snapshot.generatedAt || flagGroups[id].some(flag=>{
+        const hash = snapshot.flags?.[flag]?.sha256;
+        return !/^[a-f0-9]{64}$/.test(hash) || review.sourceHashes?.[flag]!==hash;
+      })) return "源表版本待核";
+  const notices = noticesFor(id);
+  if (!Array.isArray(review.failedBulletins) || review.failedBulletins.length ||
+      !Array.isArray(review.bulletinIds) || review.bulletinIds.length!==notices.length ||
+      notices.some(n=>!review.bulletinIds.includes(n.id))) return "CBP 公告待核";
+  if (!Array.isArray(review.samples)) return "公告标记待核";
+  let count = 0;
   for (const n of notices) for (const [,flag,keys] of n.groups) {
-    if (keys.split(" ").some(code=>!review.samples?.some(s=>
-      s.id===n.id && s.code===code && s.flag===flag && s.status==="agrees"))) return "公告标记待核";
+    for (const code of keys.split(" ")) {
+      count++;
+      const sample = review.samples.find(s=>s?.id===n.id && s.code===code);
+      const rows = snapshot.codes?.[code];
+      if (sample?.flag!==flag || sample.status!=="agrees" || !Array.isArray(sample.listed) ||
+          sample.listed.length!==1 || sample.listed[0]!==flag || !Array.isArray(rows) ||
+          rows.length!==1 || rows[0]?.flag!==flag) return "公告标记待核 · "+code+" / "+flag;
+    }
   }
-  return "";
+  return count===review.samples.length ? "" : "公告标记待核";
 }
 
 export function checkedFlagNotice(snapshot, code, flag, review, now=Date.now()) {
-  const age = now - Date.parse(review?.checkedAt);
-  if (snapshot?.retainedPreviousRows || !Number.isFinite(age) || age < -60000 || age >= 14*3600000 ||
-      review.failedAt || review.sourceGeneratedAt !== snapshot?.generatedAt) return null;
-  if (!review.bulletinIds?.length) return null;
-  const sample = review.samples?.find(s=>s.code===code && s.flag===flag && s.status==="agrees");
-  if (!sample || !review.bulletinIds.includes(sample.id) || review.failedBulletins?.includes(sample.id)) return null;
-  return flagNotices.find(n=>n.id===sample.id && n.groups.some(([,to,codes])=>
+  if (flagReviewIssue("fdaFlags",review,snapshot,now)) return null;
+  return flagNotices.find(n=>n.groups.some(([,to,codes])=>
     to===flag && codes.split(" ").includes(code))) || null;
 }
 

@@ -32,9 +32,23 @@ http://localhost:4173
 - 进口税金估算：普通从价税、手动附加税、固定税额、MPF、HMF。
 - 可录入清关服务费，并在总额中单独体现。
 
+### 越南、印度、墨西哥和加拿大输美分项试算
+
+在查询栏右侧选择原产国，再查十位商品号。静态模式按快照美东日期试算第 01–97 章一般商业进口。默认单列普通关税和可能的新 301 金额。选“假设不适用排除”才按该情形合计。支持 Free、单一从价税和每件美分加从价税。232、双反、其他贸易措施及 MPF/HMF 等均需独立核实。
+
+- [CBP 执行指引 69326983](https://content.govdelivery.com/accounts/USDHSCBP/bulletins/421d887) 与 [USITC 2026 Rev 24 第 99 章注释 52](https://hts.usitc.gov/reststop/file?release=2026HTSRev24&filename=Chapter%2099#page=566) 用于校对四国条款。9903.05.86 只按注释 52(b) 的八位清单处理。其他条件排除待逐项核实。
+- 对墨西哥、加拿大，只有已核原产资格和证明并按 USMCA 免税申报时才可选协定情形。仅有 Free 或 S 不足以确定，详见[一般注释 11](https://learning.usitc.gov/hts-docs/documents/General%20Note%2011.pdf)。本工具未覆盖配额、S+ 专项待遇和特殊章节。
+- 试算绑定已复核的税表版本。换版后请重新核对四国税项、排除范围和 52(b) 清单，更新 `public/origin-estimate.js` 的校验值并运行 `npm run check:ustr-exclusions`。清单校验使用安全上下文，请在 localhost、127.0.0.1 或 HTTPS 使用。
+
 ## 注意
 
 HTS 中存在复合税率、数量税率、Chapter 99 附加税、配额、反倾销/反补贴等情形。本工具会自动解析简单百分比税率；其他情形需要人工确认后录入计算器。
+
+## 本地发布前核查
+
+合并各来源的快照后，依次运行 `npm run check` 和 `npm run check:preflight`。后者只读取本地文件，按执行时刻检查来源时效、CBP 指令、监管源表、政策依据、译文与税表版本及各章行数。第 91 章按统计注释展开的报告号另计。预检不访问线上服务，不刷新时间或自动发布。
+
+超时、缺文件、证据版本冲突或核查中清单变化会导致预检失败。应核对各来源的实际获取记录，更新对应数据并重建清单后再检。待复核项目会单列，仍须按商品与案件核对。通过预检不能证明每个税号的适用条件已经确认。
 
 ## GitHub Pages + GitHub Actions 静态部署
 
@@ -51,11 +65,21 @@ GitHub Pages 的同步任务由 `.github/workflows/static-pages.yml` 运行。�
 - HTS、Chapter 99、对华 301 和政策监控每 12 小时计划更新一次。每次定时更新均全量导出 HTS，失败时保留可用快照并记录异常。
 - Section 122 原措施移入历史归档，每 24 小时检索联邦公报候选公告，新公告需复核。
 - Section 232 清单每 12 小时检查。
-- EPA 和 FDA 每 12 小时更新 CustomsInfo 标记，并检查官方说明页是否变动。
+- EPA 和 FDA 每 12 小时检查 CustomsInfo 的六张税号表与官方指引。数据中心区分源表日期、抓取时间和公告核对时间。
+  FDA 对照 CBP 历史公告的 11 个十位号，EPA 对照标记类别和变动数量。两者都没有取得完整的 ACE 实时清单。源表版本、抽查记录或实际标记不符时，页面撤下公告一致提示。
+  [USITC 2017 对照表](https://www.usitc.gov/publications/tariff_affairs/usitc_inv-1205-11_hs_2017_final_508.pdf#page=212)列出 1901.10.8500 与 1901.10.4400 的对应关系。[修订文本](https://www.usitc.gov/publications/tariff_affairs/pub4653.pdf#page=33)列有新子目。换号只用于查找记录，监管标记按现行号独立核对。
 - AD/CVD 每 12 小时检查站点、发现候选案号并轮查至多 32 个 ITA 案件。未提供新 CSV 时沿用基础快照。十位编码匹配用于提示，案件范围和税率需另外确认。
   - [美国商务部 A-570-899](https://beta.trade.gov/adcvd?adcvdcase=A-570-899) 的范围原文列出原税号 3921.19.0000 及拆分后的 3921.19.0010、3921.19.0090。页面提示核查中国艺术画布的书面范围，不自动计入反倾销税。
 - 棉费 Import Assessment 每 24 小时检查。
 - 中文翻译并入每天两次的定时更新，每次处理一批。定时翻译失败时保留导出的词库，下一轮再尝试，不另外启动发布。每批默认 60 条，约 80% 补缺译，20% 复核已有中文，任一队列不足时由另一队列补齐。优先尝试失败次数少、能覆盖更多行的词条。整批未通过时保留尝试次数，下次轮换。
+
+### 双反历史税号核对
+
+查询旧号时先查现行税表。已换号的商品按材质、尺寸、用途等条件选择现行十位号。缺少换号依据时只显示中国原产的历史案件线索，不带入保证金率。可用 `0306170003` 查看养殖与非养殖分支，用 `7306305025` 核对两个外径分支的反倾销和反补贴记录。
+
+- `public/adcvd-transfers.js` 仅提供导航和出处。2022 年跨版对照需同时核对 [USITC 对照表](https://www.usitc.gov/publications/other/pub5171.pdf#page=303)、[实施文本](https://www.usitc.gov/publications/tariff_affairs/pub5240.pdf#page=166)和[历史版本](https://www.usitc.gov/harmonized_tariff_information/hts/archive/list?page=3)。后续再次拆分时逐段保留来源。对照冲突须单独标明。
+- `scripts/source-integrity.js` 逐个旧号检查所有现行分支，再由 `public/adcvd-index.js` 按原案号分别核对。各分支均有同案十位记录或已核书面依据才可结束编码核对。仅有八位号、相邻号、旧别名、沿用的快照或另一案号都不够。案件适用范围仍需核对书面描述和后续裁定，参见 [ITA 案件示例](https://beta.trade.gov/adcvd?adcvdcase=A-570-893)。
+- 调整后运行 `node scripts/check-review-evidence.js` 和 `npm run check`。发布前重新生成清单的完整性统计，保持各数据源实际抓取时间。
 
 ### 双反企业保证金公告核查
 
@@ -99,6 +123,10 @@ GitHub Pages 的同步任务由 `.github/workflows/static-pages.yml` 运行。�
 ### 维护中文词库
 
 在同步中心查看「商品中文描述缓存」。缺中文为零代表每个英文词条都有中文，已有中文待复核为零代表本地词条已处理完。历史校准统计包含人工指定、模型和结构化化学品规则，不等于全部经人工审校。最终归类请核对英文原文。
+
+搜索结果和详情会给“其他”“零件”等末级描述补上所属类别。长标题以上级编码和摘要显示，展开归类路径可看完整内容。中文层级数不含章名。打开「中英对照」可同时查看各级原文，末级原文保留在标题区。缺译时保留英文。
+
+具体品名只译成“其他”、普通句子中夹杂英文或结构化化学品文本与源文不符时，系统拒用该译文。经比对的整句修正放在 `scripts/reviewed-descriptions.json`，按完整英文匹配。单个税号特有的译法只用于该行。离线重建只读取本地章节和词库，无需启动接口或调用翻译模型。
 
 1. 固定译法和完整句型写在 `scripts/description-glossary.js`。推送到 main 时自动合并到 `public/data/translations.json`，标为待复核。离线重建使用 `npm run export:static:translations`。
 2. 需要加速时，在 GitHub Actions 的 Static data and GitHub Pages 中选择 Run workflow，scope 选 translations，单次上限和检查点可设为 60，auto_continue 选 false。开启连续运行会消耗额外的 Copilot 额度。检查点保存后由 Pages 发布。

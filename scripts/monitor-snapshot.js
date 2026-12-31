@@ -25,7 +25,7 @@ const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
   "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","cbp-status","epa-flags","fda-flags",
-  "translations","source-review","chapters/30","chapters/38","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
+  "translations","source-review","chapters/03","chapters/30","chapters/38","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
 
 export { files as replayFiles };
 
@@ -99,7 +99,7 @@ export function verifySnapshot(m, read, now) {
   }
   problems.push(...checkDeadlines(review,read("chapter99"),now).problems);
   for (const [id,name] of [["epaFlags","epa-flags"],["fdaFlags","fda-flags"]]) {
-    const issue = flagReviewIssue(id,review.checks?.[id],read(name).generatedAt,now);
+    const issue = flagReviewIssue(id,review.checks?.[id],read(name),now);
     if (issue) problems.push(id+" "+issue);
     if (!isDeepStrictEqual(checks[id].flagLists,m.integrity?.[id]?.flagLists))
       problems.push(id+" 税号统计与源表不一致");

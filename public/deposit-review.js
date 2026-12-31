@@ -1,8 +1,9 @@
 import { depositTables as commerceTables } from "./deposit-tables.js?v=20261231-9";
-import { instructions, instructionTables } from "./cbp-instructions.js?v=20261231-11";
-import { checkInstruction, cbpSummary } from "./cbp-watch.js?v=20261231-11";
+import { instructions, instructionTables } from "./cbp-instructions.js?v=20261231-14";
+import { checkInstruction, cbpSummary } from "./cbp-watch.js?v=20261231-14";
 
 const names = new Map([
+  ["Aluminum Extrusions","铝型材"],
   ["Passenger Tires","乘用车及轻型卡车轮胎"],
   ["R-134a","制冷剂 R-134a"],
   ["Tapered Roller Bearings","圆锥滚子轴承"],
@@ -62,6 +63,12 @@ const depositTables = Object.fromEntries(Object.entries(originals).map(([id,t])=
 export function instructionFor(review) {
   const table=review && !review.paused && Object.hasOwn(depositTables,review.id) && depositTables[review.id];
   return table && table.cbp.notice===review.number ? table.cbp : null;
+}
+
+// A scope decision can apply to multiple dockets. Its number is searchable
+// even when a newer instruction has suspended the historical rate table.
+export function scopeRulingFor(review) {
+  return review && Object.hasOwn(instructions,review.id) ? instructions[review.id].scopeRuling : null;
 }
 
 export function depositStage(table, ad) {
@@ -160,6 +167,10 @@ export function depositAudit(snapshot, referenceFor, now=Date.now()) {
 }
 
 export function depositContext(id) {
+  if (id === "A-570-967")
+    return "本次复审列名的 18 家出口商按指令归入中国统一实体号。其他出口商须另查单独税率和入境日有效指令。";
+  if (id === "C-570-968")
+    return "本表按指令列明生产商或出口商。先核实产销组合是否另有适用率，双方各有单独率且不同时须核对取高规则。不得沿用反倾销案号。";
   if (id === "C-570-915")
     return "复审公告摘要与正文表格不一致。以下按 CBP 指令列示，仅对应 Hangzhou Ailong 所列子案。";
   if (id === "C-570-229")
