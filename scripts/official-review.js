@@ -113,9 +113,13 @@ async function review301() {
 export function section232Review(data, expectedRelease) {
   if (!notePdf(expectedRelease) || data?.release !== expectedRelease || ![chapter99Pdf, notePdf(expectedRelease)].includes(data.url))
     throw Error("Chapter 99 PDF not aligned with HTML release");
+  const noteCounts = {};
   const rows = Object.keys(noteLabels).flatMap(note=>{
     const table = data.tables?.[note];
     if (!Array.isArray(table) || !table.length) throw Error("Missing Section 232 note " + note);
+    if (new Set(table.map(([number])=>number)).size !== table.length)
+      throw Error("Duplicate Section 232 reference in " + note);
+    noteCounts[note] = table.length;
     return table.map(([number,page])=>{
       if (typeof number !== "string" || page >= 5000 || !/^\d{4}(?:\.\d{2}(?:\.\d{2}(?:\d{2})?)?)?$/.test(number) || !Number.isInteger(page) || page<=0)
         throw Error("Unrecognized Section 232 reference");
@@ -131,8 +135,8 @@ export function section232Review(data, expectedRelease) {
     for (const code of current) byCode[code] = find(code);
   }
   // Older read-only monitors use the stable URL as a source identifier.
-  return {release:expectedRelease, url:chapter99Pdf, pdfUrl:data.url, partial:true, count:rows.length, byCode,
-    text:expectedRelease + " · 核对第 99 章注释 16(c) 的四组金属清单及 33(g)、38(i) 车辆零件清单，共 " +
+  return {release:expectedRelease, url:chapter99Pdf, pdfUrl:data.url, partial:true, count:rows.length, noteCounts, byCode,
+    text:expectedRelease + " · 核对第 99 章注释 16(c) 的全部 11 组金属清单及 33(g)、38(i) 车辆零件清单，共 " +
       rows.length + " 条列名。仅用于换号复核，未据此调整税率。"};
 }
 

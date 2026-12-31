@@ -12,7 +12,7 @@ from pypdf import PdfReader
 
 URL = "https://hts.usitc.gov/reststop/file?release=currentRelease&filename=Chapter%2099"
 CODE = re.compile(r"\d{4}(?:\.\d{2}(?:\.\d{2}(?:\d{2})?)?)?")
-HEADER = re.compile(r"^Harmonized Tariff Schedule of the United States Revision (\d+) \((\d{4})\)$")
+HEADER = re.compile(r"^Harmonized Tariff Schedule of the United States(?: Revision ([0-9]+))? \(([0-9]{4})\)$")
 
 
 def parse(pdf):
@@ -62,7 +62,7 @@ def parse(pdf):
                 continue
             values.extend([token, number] for token in tokens)
         if len(values) < minimum:
-            raise ValueError("Short table in " + key)
+            raise ValueError(f"Short table in {key} ({len(values)} entries)")
         tables[key] = values
 
     metal = locate(236, "16. (a) Except as provided", "9903.82.02")
@@ -70,19 +70,33 @@ def parse(pdf):
     end = locate(aluminum+3, "(ix) Derivative aluminum articles:", "(xi) Derivative steel articles:")
     if not metal <= aluminum <= end <= metal+10:
         raise ValueError("Unexpected note 16 pagination")
-    extract("16(c)(vi)", "(vi) Derivative aluminum articles:", "(vii) Derivative steel articles:", aluminum, end, 50)
-    extract("16(c)(vii)", "(vii) Derivative steel articles:", "(viii) Articles of copper:", aluminum, end, 160)
-    extract("16(c)(ix)", "(ix) Derivative aluminum articles:", "(x) Derivative steel articles:", end, end, 15)
-    extract("16(c)(x)", "(x) Derivative steel articles:", "(xi) Derivative steel articles:", end, end, 55)
+    # The material and the subdivision are both significant. Stop at (d)
+    # before parsing the country-specific conditions as a list of HTS codes.
+    metals = [
+        ("i", "Articles of aluminum", 8),
+        ("ii", "Derivative aluminum articles", 14),
+        ("iii", "Articles of steel", 35),
+        ("iv", "Derivative steel articles", 110),
+        ("v", "Articles of copper", 60),
+        ("vi", "Derivative aluminum articles", 50),
+        ("vii", "Derivative steel articles", 160),
+        ("viii", "Articles of copper", 4),
+        ("ix", "Derivative aluminum articles", 15),
+        ("x", "Derivative steel articles", 55),
+        ("xi", "Derivative steel articles", 20),
+    ]
+    starts = [f"({n}) {label}:" for n, label, _ in metals] + ["(d) Headings 9903.82.04"]
+    for i, (n, _, minimum) in enumerate(metals):
+        extract(f"16(c)({n})", starts[i], starts[i+1], metal, end, minimum)
     cars = locate(521, "(g) Subject to a manufacturer", "9903.94.05")
     trucks = locate(536, "(i) Subject to a manufacturer", "9903.74.08")
     extract("33(g)", "(g) Subject to a manufacturer", "(h) Heading 9903.94.06", cars, cars, 90)
     extract("38(i)", "(i) Subject to a manufacturer", "(j) Heading 9903.74.09", trucks, trucks, 90)
-    return {"release": rev[2] + "HTSRev" + rev[1], "url": URL, "tables": tables}
+    return {"release": rev[2] + ("HTSRev" + rev[1] if rev[1] else "HTSBasic"), "url": URL, "tables": tables}
 
 
 def download(release):
-    if release and not re.fullmatch(r"[0-9]{4}HTSRev[0-9]+", release):
+    if release and not re.fullmatch(r"[0-9]{4}HTS(?:Basic|Rev[0-9]+)", release):
         raise ValueError("Unrecognized HTS release")
     # A moving alias may time out or advance between the index and the PDF.
     pinned = URL.replace("currentRelease", release) if release else URL

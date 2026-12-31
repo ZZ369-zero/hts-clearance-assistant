@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { assessOrigin, originScenario } from "../public/origin-estimate.js";
+import { assessOrigin, originScenario, reviewedOriginEdition } from "../public/origin-estimate.js";
 
 const read = name => JSON.parse(readFileSync(new URL("../public/data/"+name+".json",import.meta.url),"utf8"));
 const manifest = read("manifest");
@@ -24,12 +24,16 @@ const blocked = async overrides=>{
   assert.equal(originScenario(report,"charge","100","1"),null);
 };
 await blocked({manifest:{...manifest,release:{name:"unverified"}}});
-if (manifest.release.name !== "2026HTSRev24") {
+assert.equal(reviewedOriginEdition("2027HTSBasic"),true);
+assert.equal(reviewedOriginEdition("2026HTSRev24"),true);
+await blocked({manifest:{...manifest,release:{name:"2027HTSRev1"}}});
+if (!reviewedOriginEdition(manifest.release.name)) {
   console.warn("Unreviewed HTS release. Four-origin scenarios correctly disabled pending Chapter 99 review.");
 } else {
   for (const origin of ["VN","IN","CA","MX"]) {
     const report = await check(origin);
     assert.equal(report.issue,undefined);
+    assert.equal(report.release,manifest.release.name);
     const pending = originScenario(report,"pending","10000","");
     assert.equal(pending.total,null);
     assert.equal(pending.baseAmount,300);

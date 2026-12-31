@@ -1,10 +1,13 @@
-import { caseHistory, disputedTransfer } from "./adcvd-transfers.js?v=20270101-19";
+import { caseHistory, disputedTransfer } from "./adcvd-transfers.js?v=20270101-20";
 // USITC statistical renumbering. Never treat a transfer as proof of agency or tariff coverage.
+const january27 = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_january_1_2027.pdf";
 const july = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_july_1_2026_final.pdf";
 const feb = "https://www.usitc.gov/tariff_affairs/documents/list_of_committee_changes_for_january-1-2026-and-february-1-2026.pdf";
 const jan = "https://www.usitc.gov/tariff_affairs/documents/484_f_committee_changes_for_january_1_2025_final.pdf";
 export const transfers = [
   ["3921190000","3921190010 3921190090","https://www.usitc.gov/tariff_affairs/documents/484%28f%29_committee_changes_for_january_1_2025-final.pdf"],
+  ["7616995190","7616995155 7616995191",january27],
+  ["8536908585","8536908540 8536908590",january27],
   ["8413919010","8413919015 8413919041",july],
   ["8413919055","8413919020 8413919044",july],
   ["8413919060","8413919029 8413919044",july],
@@ -31,6 +34,8 @@ export const caseTransfers = [...transfers, ...caseHistory.map(({previous,curren
 // successor before offering navigation. Never select a product for the user.
 const splits = {
   "3921190000":[13, "聚乙烯或聚丙烯薄膜制微孔片材","该子目下的其他商品"],
+  "7616995190":[27,"铝制钱包","该子目下的其他铝制品"],
+  "8536908585":[30,"未另列名的电连接器（不含插头、插座）","该子目下的其他电气装置"],
   "8413919010":[52, "8413.30.90 项下的泵零件","同项泵的铜或铜合金零件（第 84 章统计注 4）"],
   "8413919055":[52, "液压动力泵的液力端体（Fluid end blocks）","液压动力泵的铜或铜合金零件（统计注 4）"],
   "8413919060":[52, "液压动力泵的其他零件","液压动力泵的铜或铜合金零件（统计注 4）"],
@@ -52,7 +57,7 @@ export function splitGuide(value) {
   if (!Object.hasOwn(splits,previous)) return null;
   const transfer = transfers.find(t=>t.previous===previous);
   const [page,...labels] = splits[previous];
-  const effective = transfer.url===july ? "2026-07-01" : "2025-01-01";
+  const effective = transfer.url===january27 ? "2027-01-01" : transfer.url===july ? "2026-07-01" : "2025-01-01";
   return {previous, effective, url:transfer.url+"#page="+page, page,
     options:transfer.current.map((code,i)=>({code, label:labels[i]}))};
 }
@@ -61,12 +66,14 @@ export function splitGuide(value) {
 // vehicle-use coverage, or infer a rate from a heading or a predecessor.
 export const chapter99Pdf = "https://hts.usitc.gov/reststop/file?release=currentRelease&filename=Chapter%2099";
 export const noteLabels = Object.freeze({
-  "16(c)(vi)":"铝衍生品", "16(c)(vii)":"钢衍生品", "16(c)(ix)":"铝衍生品", "16(c)(x)":"钢衍生品",
+  "16(c)(i)":"铝制品", "16(c)(ii)":"铝衍生品", "16(c)(iii)":"钢制品", "16(c)(iv)":"钢衍生品",
+  "16(c)(v)":"铜制品", "16(c)(vi)":"铝衍生品", "16(c)(vii)":"钢衍生品", "16(c)(viii)":"铜制品",
+  "16(c)(ix)":"铝衍生品", "16(c)(x)":"钢衍生品", "16(c)(xi)":"钢衍生品",
   "33(g)":"乘用车及轻卡零件", "38(i)":"中重型车辆零件"
 });
 
 export function notePdf(release) {
-  if (!/^\d{4}HTSRev\d+$/.test(release)) return null;
+  if (typeof release !== "string" || !/^\d{4}HTS(?:Basic|Rev\d+)$/.test(release)) return null;
   return chapter99Pdf.replace("currentRelease", release);
 }
 
@@ -76,7 +83,14 @@ export function transferEvidence(check, release, now = Date.now(), audit = null)
       (check.pdfUrl !== undefined && ![chapter99Pdf, notePdf(release)].includes(check.pdfUrl)) ||
       check.failedAt || !Number.isFinite(age) || !Number.isInteger(check.count) || check.count <= 0 ||
       age < -60000 || age >= 14*3600000 || !Object.keys(check.byCode || {}).length) return null;
-  const evidence = { byCode:check.byCode, release };
+  // The previous Rev 24 snapshot only checked six tables. Never upgrade its
+  // coverage by inferring a count from the new labels or from a timestamp.
+  const legacy = check.noteCounts === undefined && release === "2026HTSRev24";
+  const notes = Object.keys(noteLabels);
+  if (!legacy && (!check.noteCounts || Object.keys(check.noteCounts).length !== notes.length ||
+      !notes.every(key => Number.isSafeInteger(check.noteCounts[key]) && check.noteCounts[key] > 0) ||
+      notes.reduce((sum,key)=>sum+check.noteCounts[key],0) !== check.count)) return null;
+  const evidence = { byCode:check.byCode, release, groups:legacy ? 6 : notes.length };
   for (const code of audit?.unmatched || []) {
     // Omitting an entire old number must not silently clear its review.
     if (Object.hasOwn(splits,code) && !check.byCode[code]?.length) return null;
@@ -101,7 +115,7 @@ export function compareNoteCoverage(evidence, old, current) {
   const missing = byCode[old].filter(item=>!present.some(v=>v.note===item.note));
   const level = present.some(item=>item.number.replaceAll(".","")===current)
     ? "exact" : present.length ? "parent" : "unlisted";
-  return {present, missing, level, release:evidence.release};
+  return {present, missing, level, release:evidence.release, groups:evidence.groups};
 }
 
 // The local list may carry every old heading while a later Chapter 99 table

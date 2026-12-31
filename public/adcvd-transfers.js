@@ -21,6 +21,14 @@ function record(previous, current, labels, effective, source, page, references =
 
 // The branch labels follow the current HTS. Split dates and the application
 // of an AD/CVD order are independent. Never turn a route into a duty rule.
+const jan27 = committee("list_of_committee_changes_for_january_1_2027");
+record("7306505050","7306505055 7306505065",["外径小于 63.5 毫米","外径 63.5 至 114.3 毫米（含两端）"],"2027-01-01",jan27,21);
+record("7306505070","7306505075",["外径大于 114.3 毫米"],"2027-01-01",jan27,21);
+record("9506910010","9506910012 9506910015",["健身自行车整机（含未组装）","健身自行车零件及附件"],"2027-01-01",jan27,36);
+record("9506910020","9506910022 9506910025",["划船机整机（含未组装）","划船机零件及附件"],"2027-01-01",jan27,36);
+record("9506910030","9506910035 9506910045 9506910050 9506910060 9506910070",
+  ["跑步机整机（含未组装）","椭圆机整机（含未组装）","其他健身器械整机（含未组装）",
+    "跑步机或椭圆机的零件及附件","其他未另列名的零件及附件"],"2027-01-01",jan27,36);
 const changes = base+"publications/docs/tata/hts/bychapter/";
 const change15 = changes+"1500chgs.pdf";
 record("8202390000","8202390010 8202390040 8202390070",

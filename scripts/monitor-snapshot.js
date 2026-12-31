@@ -25,7 +25,7 @@ const run = promisify(execFile);
 const files = ["chapter99","chapters/99","hts-search-index","china-tariffs-301","policy-rules",
   "forced-labor-301","forced-labor-exemptions","annex-ii-official","section122-exclusions",
   "section232","section232-vehicle-parts","cotton","adcvd","ita-cases","cbp-status","epa-flags","fda-flags",
-  "translations","source-review","chapters/03","chapters/30","chapters/38","chapters/39","chapters/44","chapters/82","chapters/84","chapters/85","chapters/87"];
+  "translations","source-review","chapters/03","chapters/30","chapters/38","chapters/39","chapters/44","chapters/73","chapters/76","chapters/82","chapters/84","chapters/85","chapters/87","chapters/95"];
 
 export { files as replayFiles };
 

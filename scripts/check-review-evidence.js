@@ -235,14 +235,36 @@ assert.deepEqual(fake.codes["0811905290"],[{flag:"FD1"}]);
 // Check distinct steel, aluminum and vehicle headings without inferring tax treatment.
 const release = "2026HTSRev24";
 const fixture = {release, url:chapter99Pdf, tables:{
+  "16(c)(i)":[["7601",236]], "16(c)(ii)":[["7610.10.00",237]],
+  "16(c)(iii)":[["7206",237]], "16(c)(iv)":[["7216.91.0010",237]], "16(c)(v)":[["7406.10.00",238]],
   "16(c)(vi)":[["8708.29.5160",238]], "16(c)(vii)":[["8413.91.9010",239]],
-  "16(c)(ix)":[["8479.90.9596",241]], "16(c)(x)":[["8479.90.95",241]],
-  "33(g)":[["8708.29",521]], "38(i)":[["8708.29.51",536]]
+  "16(c)(viii)":[["8544.42.10",241]], "16(c)(ix)":[["8479.90.9596",241]], "16(c)(x)":[["8479.90.95",241]],
+  "16(c)(xi)":[["8427.10.40",241]], "33(g)":[["8708.29",521]], "38(i)":[["8708.29.51",536]]
 }};
 assert.deepEqual(Object.keys(fixture.tables), Object.keys(noteLabels));
 const now = Date.parse("2026-12-29T18:00:00Z");
 const check = {...section232Review(fixture,release), checkedAt:new Date(now).toISOString()};
-assert.equal(check.count,6);
+assert.equal(check.count,13);
+const basic = "2027HTSBasic";
+assert.match(notePdf(basic), /release=2027HTSBasic&/);
+assert.equal(notePdf("2027HTSBasic&filename=x"),null);
+const annual = {...section232Review({...fixture,release:basic,url:notePdf(basic)},basic),checkedAt:check.checkedAt};
+assert.equal(transferEvidence(annual,basic,now).groups,13);
+assert.equal(transferEvidence(annual,release,now),null);
+assert.equal(transferEvidence({...annual,noteCounts:undefined},basic,now),null);
+assert.equal(transferEvidence({...annual,count:12},basic,now),null);
+assert.equal(transferEvidence({...check,noteCounts:undefined},release,now).groups,6);
+assert.throws(()=>section232Review({...fixture,release:basic,url:notePdf(release)},basic));
+for (const note of Object.keys(noteLabels)) {
+  const bad = structuredClone(fixture);
+  bad.tables[note].push(bad.tables[note][0]);
+  assert.throws(()=>section232Review(bad,release));
+  delete bad.tables[note];
+  assert.throws(()=>section232Review(bad,release));
+  const broken = structuredClone(annual);
+  delete broken.noteCounts[note];
+  assert.equal(transferEvidence(broken,basic,now),null);
+}
 const evidence = transferEvidence(check,release,now);
 const compare = (old,next)=>compareNoteCoverage(evidence,old,next);
 assert.deepEqual(compare("8479909596","8479909510").present.map(r=>r.note),["16(c)(x)"]);

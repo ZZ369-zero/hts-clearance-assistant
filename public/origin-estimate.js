@@ -1,8 +1,11 @@
 import { pieceRule } from "./product-view.js?v=20261231-16";
 import { feedMinutes, graceMinutes } from "./source-health.js?v=20261230-review-1";
 
-// CBP CSMS 69326983 and USITC Rev 24, Chapter 99, subchapter III,
+// CBP CSMS 69326983 and USITC 2026 Rev 24 and 2027 Basic, Chapter 99, subchapter III,
 // note 52(a), (b), (g) and (h). Never use the China defaults in this path.
+// Pages 566–578 and the country heading text were compared across both
+// editions. A new revision still requires a separate review.
+export const reviewedOriginEdition = release => ["2026HTSRev24","2027HTSBasic"].includes(release);
 const countries = {
   VN: { country: "Vietnam", code: "9903.05.84", rate: 12.5 },
   IN: { country: "India", code: "9903.05.44", rate: 10 },
@@ -42,7 +45,7 @@ export async function assessOrigin({origin, row, manifest, index, chapter, polic
   if (!target || !/^(?:\d{10}|\d{4}\.\d{2}\.\d{2}\.\d{2})$/.test(code) ||
       Number(code.slice(0,2)) < 1 || Number(code.slice(0,2)) > 97)
     return pending("仅支持第 01–97 章普通商业进口，请选择完整十位商品号。");
-  if (manifest?.release?.name !== "2026HTSRev24")
+  if (!reviewedOriginEdition(manifest?.release?.name))
     return pending("税表版本与已复核的注释 52 不一致，待重新核对。");
 
   const dates = {htsStatus:manifest.htsFetchedAt, chapter99:chapter?.generatedAt,
@@ -106,7 +109,7 @@ export async function assessOrigin({origin, row, manifest, index, chapter, polic
   const allowAgreement = Boolean(agreement && (base === 0 && !piece || freePrograms?.includes("S")) &&
     matchesHeading(heading(agreement),"Articles the product of "+country+
       ", as provided for in subdivision ("+target.note+") "+note));
-  return {...target, dates, base, cents:piece?.cents || 0, excluded, eight, hints, allowAgreement, asOf, staleAt};
+  return {...target, release:manifest.release.name, dates, base, cents:piece?.cents || 0, excluded, eight, hints, allowAgreement, asOf, staleAt};
 }
 
 // A blank scenario never resolves a conditional exclusion or even assumes the

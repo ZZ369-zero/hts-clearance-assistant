@@ -1,4 +1,4 @@
-import { assessOrigin, originScenario } from "./origin-estimate.js?v=20261231-17";
+import { assessOrigin, originScenario } from "./origin-estimate.js?v=20270101-20";
 import { caseSources } from "./adcvd-index.js?v=20261231-12";
 import { buildCaseIndex, filterCaseIndex } from "./case-review.js?v=20261231-14";
 import { cbpSummary } from "./cbp-watch.js?v=20261231-14";
@@ -6,7 +6,7 @@ import { scopeRulingFor, caseAlert, instructionFor, subcaseNumber, companyRows, 
 import { pieceRule, combinedRate, productTitle, readLibrary, updateViewed } from "./product-view.js?v=20261231-16";
 import { sourceHealth, htsFreshness, pendingCodes } from "./source-health.js?v=20261230-review-1";
 import { flagGroups, noticesFor, flagReviewIssue, listUrl } from "./flag-evidence.js?v=20261231-15";
-import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20270101-19";
+import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20270101-20";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20270101-19";
 import {
@@ -664,6 +664,8 @@ async function refreshEstimateDay() {
   const today = easternDay(new Date());
   if (today === state.estimateDay) return;
   state.estimateDay = today;
+  renderReleaseLabel();
+  if (state.origin !== "CN" && state.originReport) renderOriginEstimate();
   await refreshSelectedEstimate("美东日期已变更");
 }
 
@@ -1069,10 +1071,21 @@ function setSyncExpanded(expanded, options = {}) {
   }
 }
 
+function annualPreview(release) {
+  return /^\d{4}HTSBasic$/.test(release) && easternDay(new Date()) < release.slice(0,4)+"-01-01";
+}
+
+function renderReleaseLabel() {
+  if (state.releaseLabel) els.releaseBadge.textContent = state.releaseLabel +
+    (annualPreview(state.htsRelease) ? " · 新版预览，请按美国入境日期核对当期税表" : "");
+}
+
 async function loadStatus(force = false) {
   const data = await api(`/api/status${force ? "?refresh=1" : ""}`);
   const release = data.release || {};
-  els.releaseBadge.textContent = release.description || release.title || release.name || "USITC HTS";
+  state.htsRelease = release.name;
+  state.releaseLabel = release.description || release.title || release.name || "USITC HTS";
+  renderReleaseLabel();
   els.syncTime.textContent = `税表全量获取 ${formatTime(data.fetchedAt)}`;
 }
 
@@ -1397,6 +1410,36 @@ function caseLink(id) {
   return `<a target="_blank" rel="noopener noreferrer" href="https://beta.trade.gov/adcvd?adcvdcase=${id}">${id} ↗</a>`;
 }
 
+function checkedLists(groups) {
+  return groups === 13 ? "所核 13 组清单" : groups === 6 ? "所核六组清单" : "已核清单";
+}
+
+function mergedCoverage(refs) {
+  if (!refs.length || !refs.every(Boolean)) return null;
+  return {...refs[0], missing:[...new Map(refs.flatMap(r=>r.missing)
+    .map(v=>[[v.note,v.number,v.page].join("/"),v])).values()]};
+}
+
+// Explain what to verify without deciding the product's metal content or end use.
+function transferChecklist(code, coverage) {
+  if (!coverage) return "第 99 章比对暂不可用，请核实与当前税表同版的清单。";
+  const items = [...coverage.present,...coverage.missing];
+  const prompts = [];
+  if (items.some(i=>i.note==="33(g)" || i.note==="38(i)"))
+    prompts.push("请提供适配车型和用途，区分乘用车、轻卡、中重型车辆及非车辆用途。");
+  if (items.some(i=>i.note.startsWith("16(c)"))) {
+    prompts.push("请提供材质证明和分项重量表。");
+    if (["2026HTSRev24","2027HTSBasic"].includes(coverage.release)) {
+      const note = code.startsWith("76") ? "第 76 章不适用金属重量低于 15% 的例外。" :
+        coverage.present.some(i=>i.note==="16(c)(x)") ?
+        "核对适用金属合计重量占比。低于 15% 时请查 9903.82.03，正好 15% 不适用该项。" : "";
+      if (note) prompts.push(note+' <a href="'+escapeHtml(notePdf(coverage.release))+
+        '#page=236" target="_blank" rel="noopener noreferrer">注 16(c) ↗</a>');
+    }
+  }
+  return prompts.join("");
+}
+
 function renderNoteCoverage(coverage) {
   if (!coverage) return "";
   const url = notePdf(coverage.release);
@@ -1406,7 +1449,7 @@ function renderNoteCoverage(coverage) {
   ).join("、");
   const present = coverage.present.length
     ? `${coverage.level==="exact" ? "十位号列名" : "仅上级税目列名"} · ${links(coverage.present)}。需核实商品材质或用途。`
-    : "所核六组清单未找到新号或其上级子目，不能据此认定豁免。";
+    : checkedLists(coverage.groups)+"未找到新号或其上级子目，不能据此认定豁免。";
   const missing = coverage.missing.length ? `<br>旧号另见${links(coverage.missing)}，新号适用范围待核。` : "";
   return `<br>${present}${missing}`;
 }
@@ -1480,7 +1523,7 @@ function renderAuditDetails(audit) {
       <br>${escapeHtml(r.date)}${elapsed}<br>十位号 ${Number(r.exact)} · 八位提示 ${Number(r.broad)} · 未列 ${Number(r.missing)}</p>`;
   });
   if (audit.pending232?.length) {
-    const levels = {exact:"十位号列名",parent:"仅上级税目列名",unlisted:"所核六组清单未列",unavailable:"比对不可用"};
+    const levels = {exact:"十位号列名",parent:"仅上级税目列名",unlisted:checkedLists(audit.noteTables?.groups)+"未列",unavailable:"比对不可用"};
     const counts = Object.entries(levels).map(([level,label])=>{
       const n = audit.pending232.filter(item=>item.level===level).length;
       return n ? label+" "+n+" 个" : "";
@@ -1494,9 +1537,8 @@ function renderAuditDetails(audit) {
       const refs = item.previous.map(old=>compareNoteCoverage(audit.noteTables,old,item.code));
       // A current number can come from several old numbers. Show every
       // distinct predecessor citation, but the current citations only once.
-      const details = refs.every(Boolean) ? renderNoteCoverage({...refs[0],
-        missing:[...new Map(refs.flatMap(r=>r.missing).map(v=>[[v.note,v.number,v.page].join("/"),v])).values()]
-      }) : "<br>第 99 章比对记录缺失、超时或版本不一致，请复核原文。";
+      const coverage = mergedCoverage(refs);
+      const details = renderNoteCoverage(coverage)+"<br>"+transferChecklist(item.code, coverage);
       return '<p class="transfer-review"><b>'+escapeHtml(formatStaticHtsDigits(item.code))+"</b> · "+
         pages.join("、")+"<br>旧号 "+escapeHtml(item.previous.join(" / "))+details+"</p>";
     });
@@ -2778,7 +2820,18 @@ function finishProduct(row, adItems, rules = []) {
     els.adMatches.innerHTML += '<p class="estimate-notice">双反旧号 '+previous.join("、")+
       (detail ? "<br>"+detail : "")+"。仅供核对书面范围，不沿用旧号税率，也不能据此判定豁免。</p>";
   }
-  for (const entry of transfers.filter(t=>t.id!=="adcvdLocal")) {
+  const pending232Transfers = transfers.filter(t=>t.id==="section232");
+  if (pending232Transfers.length) {
+    const code = normalizeStaticHtsDigits(row.htsno);
+    const guides = pending232Transfers.map(t=>splitGuide(t.previous)).filter(Boolean);
+    const prev = guides.map(g=>'<a href="'+escapeHtml(g.url)+'" target="_blank" rel="noopener noreferrer">'+
+      escapeHtml(g.previous)+' ↗</a>').join("、");
+    const label = guides[0]?.options.find(o=>o.code===code)?.label;
+    const coverage = mergedCoverage(pending232Transfers.map(t=>t.coverage));
+    els.adMatches.innerHTML += '<p class="estimate-notice transfer-232"><strong>232 换号待核</strong> · 旧号 '+prev+
+      (label ? "<br>"+escapeHtml(label) : "")+renderNoteCoverage(coverage)+"<br>"+transferChecklist(code,coverage)+"</p>";
+  }
+  for (const entry of transfers.filter(t=>t.id!=="adcvdLocal" && t.id!=="section232")) {
     const guide = splitGuide(entry.previous);
     const label = guide?.options.find(item=>item.code===normalizeStaticHtsDigits(row.htsno))?.label;
     els.adMatches.innerHTML += `<p class="estimate-notice">${escapeHtml(entry.source)} · 旧号 ${escapeHtml(entry.previous)} 已换号。${label ? "当前分支为" + escapeHtml(label) + "。" : ""}${entry.missing.length ? "两表仍有 " + entry.missing.length + " 项标记差异，详见数据中心。" : ""}请核对新号适用范围，不自动继承旧规则。 <a href="${escapeHtml(guide?.url || entry.url)}" target="_blank" rel="noopener noreferrer">USITC 对照表 ↗</a>${renderNoteCoverage(entry.coverage)}</p>`;
@@ -2899,13 +2952,14 @@ function renderOriginEstimate() {
   const purposes = {"9903.05.87":"特定商品", "9903.05.88":"民用航空", "9903.05.89":"医药用途"};
   const hint = !report.excluded && report.hints.length ?
     "请核对 "+report.hints.map(code=>code+" "+purposes[code]).join("、")+" 的商品范围和用途。" : "";
-  els.surchargeBreakdown.textContent = dateText+"。"+reason;
+  els.surchargeBreakdown.textContent = dateText+"。"+reason+
+    (annualPreview(report.release) ? " 新版预览，请按美国入境日期核对当期税表。" : "");
   els.originCondition.textContent = reason + hint + (result?.agreement ? "" : agreementNote);
   const scope = "9903.05.86–9903.05.92" + (report.agreement ? " 及 "+report.agreement : "");
   const heading = '<div class="origin-evidence"><b>'+zh+" · 新301 · "+report.code+" · 条款税率 "+report.rate+"%</b>";
   const links =
     '<a target="_blank" rel="noopener noreferrer" href="https://content.govdelivery.com/accounts/USDHSCBP/bulletins/421d887">CBP 执行指引 ↗</a> '+
-    '<a target="_blank" rel="noopener noreferrer" href="https://hts.usitc.gov/reststop/file?release=2026HTSRev24&amp;filename=Chapter%2099#page=566">USITC 注释 52 ↗</a> '+
+    '<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(notePdf(report.release))+'#page=566">USITC 注释 52 ↗</a> '+
     (report.agreement ? '<a target="_blank" rel="noopener noreferrer" href="https://learning.usitc.gov/hts-docs/documents/General%20Note%2011.pdf">协定原产规则 ↗</a>' : "")+"</div>";
   const basis = "<p>需核对 "+scope+"。民航、医药、指定贸易措施重叠等条件不自动认定。</p>";
   const evidence = heading+basis+links;
@@ -3325,15 +3379,18 @@ async function loadAdditionalDuties(row) {
       : "未自动计入附加税；不含普通关税及 MPF/HMF";
     const transfer232 = transferAlerts(row.htsno, state.syncSources).filter(entry=>entry.id==="section232");
     if (transfer232.length) {
-      const unresolved = [...new Set(transfer232.flatMap(entry=>entry.coverage?.missing.map(v=>noteLabels[v.note]) || []))];
-      const listed = [...new Set(transfer232.flatMap(entry=>entry.coverage?.present.map(v=>noteLabels[v.note]) || []))];
-      const level = transfer232[0].coverage?.level;
+      const coverage = mergedCoverage(transfer232.map(t=>t.coverage));
+      const unresolved = [...new Set((coverage?.missing || []).map(v=>noteLabels[v.note]))];
+      const listed = [...new Set((coverage?.present || []).map(v=>noteLabels[v.note]))];
+      const level = coverage?.level;
       els.surchargeBreakdown.textContent += " · 232 换号待核，" +
         (listed.length ? (level==="exact" ? "十位号列名" : "仅上级税目列名")+listed.join("、")+"，需核对适用条件。" :
-          level==="unlisted" ? "所核六组清单未列新号或上级税目，不能据此认定豁免。" : "第 99 章比对暂不可用。") +
+          level==="unlisted" ? checkedLists(coverage.groups)+"未列新号或上级税目，不能据此认定豁免。" : "第 99 章比对暂不可用。") +
         "小计未沿用旧号" +
         (unresolved.length ? "的" + unresolved.join("、") : "") + "加征。";
     }
+    if (annualPreview(state.htsRelease)) els.surchargeBreakdown.textContent +=
+      " · 新版预览，"+state.htsRelease.slice(0,4)+"-01-01 前入境请复核上一年度税表。";
     const periodWarning = rules.find(rule=>rule.ustrReview);
     const pendingProduct = rules.find(rule=>rule.ustrProductCondition?.available && !rule.exclusionApplies);
     if (excludedRules.length || pendingProduct) {

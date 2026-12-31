@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { reviewedOriginEdition } from "../public/origin-estimate.js";
 import { flagReviewIssue } from "../public/flag-evidence.js";
 import { replayFiles } from "./monitor-snapshot.js";
 import { easternDay, mpfSchedule, formalMpfAmount } from "../public/fee-schedule.js";
@@ -22,7 +23,7 @@ for (const match of appSource.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";
 }
 assert.match(appSource, /^init\(\);\r?$/m, "page bootstrap must be recognized");
 appSource = appSource.replace(/^init\(\);\r?$/m, "");
-appSource += `\n;globalThis.page = { state, els, api, changeOrigin, renderOriginEstimate, renderAuditDetails, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
+appSource += `\n;globalThis.page = { state, els, api, changeOrigin, annualPreview, renderOriginEstimate, renderAuditDetails, loadPolicyRules, loadForcedLaborExemptions, loadEpaFlags, loadFdaFlags,
   loadUstrExclusionRows, loadAdditionalDuties, renderAdditionalCodes, renderDetail, applyRate,
   search, loadCasePanel, renderCasePanel, refreshEstimateDay, loadDescriptionTranslations, loadStaticData, calculate, updateMpf, showSearchPrompt, loadSyncStatus, staticRuntime, handleUstrProductConditionChange };`;
 
@@ -313,6 +314,13 @@ for (const code of ["3907690010","3907690050"]) {
   assert.doesNotMatch(html,/本地整理表 · 十位税号/);
   assert.equal(itaPage.els.adCvdRate.value,"0");
 }
+{
+  const clock = await openPage({date:"2027-01-01T04:59:59Z"});
+  assert.equal(clock.page.annualPreview("2027HTSBasic"),true);
+  assert.equal(clock.page.annualPreview("2026HTSRev24"),false);
+  clock.setDate("2027-01-01T05:00:00Z");
+  assert.equal(clock.page.annualPreview("2027HTSBasic"),false);
+}
 const audit232 = itaPage.state.syncSources.find(s=>s.id==="section232").audit;
 if (audit232.pending232?.length) {
   assert.match(cards,/按现行税号查看清单差异/);
@@ -331,7 +339,8 @@ if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
   const text = itaPage.els.adMatches.innerHTML;
   assert.match(itaPage.els.surchargeBreakdown.textContent,/232 换号待核/);
   assert.match(text,/钢衍生品 8479\.90\.95/);
-  assert.match(text,/hts\.usitc\.gov\/reststop\/file\?release=\d{4}HTSRev\d+&amp;filename=Chapter%2099#page=\d+/);
+  if (reviewedOriginEdition(audit232.noteTables.release)) assert.match(text,/正好 15% 不适用该项/);
+  assert.match(text,/hts\.usitc\.gov\/reststop\/file\?release=\d{4}HTS(?:Basic|Rev\d+)&amp;filename=Chapter%2099#page=\d+/);
   assert.match(cards,/钢衍生品 8479\.90\.95/);
   const currentList=cards.split("按现行税号查看清单差异")[1].split("</details>")[0];
   assert.match(currentList,/换号表第 61 页/);
@@ -345,6 +354,26 @@ if (audit232.noteTables?.byCode["8479909510"]?.some(r=>r.note==="16(c)(x)") &&
   assert.equal(itaPage.els.surchargeRate.textContent,subtotal);
   assert.match(itaPage.els.surchargeBreakdown.textContent,/第 99 章比对暂不可用/);
   audit232.noteTables = original;
+}
+if (audit232.noteTables?.groups===13 && audit232.pending232?.some(row=>row.level==="unlisted")) {
+  assert.match(cards,/所核 13 组清单未列/);
+  for (const [current, count, pattern] of [
+    ["8413919044",2,/材质证明/],["8708295150",1,/适配车型/],
+    ["7616995155",1,/第 76 章不适用/],["8536908540",1,/材质证明/]
+  ]) {
+    const row = audit232.pending232.find(r=>r.code===current);
+    if (!row || !row.missing.length || !reviewedOriginEdition(audit232.noteTables.release)) continue;
+    await selectHts(itaPage,current);
+    const html=itaPage.els.adMatches.innerHTML;
+    assert.equal(row.previous.length,count);
+    assert.equal((html.match(/class="estimate-notice transfer-232"/g)||[]).length,1);
+    for (const old of row.previous) assert.ok(html.includes(old));
+    assert.match(html,pattern);
+    if (row.level==="unlisted") {
+      assert.match(itaPage.els.surchargeBreakdown.textContent,/不能据此认定豁免/);
+      assert.ok(!itaPage.state.additionalDutyBreakdown.some(item=>/^9903\.82\./.test(item.code)));
+    }
+  }
 }
 await selectHts(itaPage, "4412100500");
 assert.match(itaPage.els.adMatches.innerHTML, /adcvdcase=A-570-211/);
@@ -635,11 +664,12 @@ assertPurifier(missingPurifier.page, await selectHts(missingPurifier.page, "8421
     assert.equal(els.originScenario.value,"pending");
     assert.equal(els.originValue.value,"");
     assert.equal(els.combinedRate.textContent,"待核");
-    if (manifest.release.name!=="2026HTSRev24") {
+    if (!reviewedOriginEdition(manifest.release.name)) {
       assert.match(els.originMessage.textContent,/版本/);
       continue;
     }
     assert(els.restrictionList.innerHTML.includes(code),els.restrictionList.innerHTML);
+    assert(els.restrictionList.innerHTML.includes("release="+manifest.release.name+"&amp;filename=Chapter%2099#page=566"));
     els.originValue.value = "10000";
     page.renderOriginEstimate();
     assert.equal(els.originBase.textContent,"$300.00");
@@ -656,7 +686,7 @@ assertPurifier(missingPurifier.page, await selectHts(missingPurifier.page, "8421
       assert.equal(els.generalTitle.textContent,"协定情形");
     } else assert.equal(els.originTotal.textContent,"待核");
   }
-  if (manifest.release.name==="2026HTSRev24") {
+  if (reviewedOriginEdition(manifest.release.name)) {
     setDate(new Date(Date.parse(manifest.htsFetchedAt)+24*3600000).toISOString());
     page.renderOriginEstimate();
     assert.match(els.originDate.textContent,/历史快照/);
@@ -829,6 +859,27 @@ for (const [previous,first,second] of [
   assert.ok(html.includes('data-successor="'+first+'"') && html.includes('data-successor="'+second+'"'),previous+" "+page.els.emptyState.textContent);
   assert.match(html,/USITC 换号表第/);
   assert.ok(html.includes(previous.startsWith("3921") ? "2025-01-01" : "2026-07-01"));
+}
+// A 2026 index must still find the existing number. Only offer replacements
+// if the loaded index has retired it and actually contains the new numbers.
+for (const [old, next] of [
+  ["7616995190",["7616995155","7616995191"]],["8536908585",["8536908540","8536908590"]],
+  ["7306505050",["7306505055","7306505065"]],["7306505070",["7306505075"]],
+  ["9506910010",["9506910012","9506910015"]],["9506910020",["9506910022","9506910025"]],
+  ["9506910030",["9506910035","9506910045","9506910050","9506910060","9506910070"]]
+]) {
+  const {page}=renumber;
+  const release=(await page.loadStaticData("manifest.json")).release.name;
+  if (!reviewedOriginEdition(release)) continue;
+  await page.search(old,true);
+  if (release==="2026HTSRev24") {
+    assert.equal(page.state.selected?.htsno.replaceAll(".",""),old);
+  } else {
+    assert.equal(page.state.selected,null);
+    assert.equal(page.state.currentResult,null);
+    assert.match(page.els.searchGuide.innerHTML,/2027-01-01/);
+    assert.deepEqual([...page.els.searchGuide.innerHTML.matchAll(/data-successor="(\d+)"/g)].map(m=>m[1]),next);
+  }
 }
 renumber.fixture.hideCode="8413919041";
 await renumber.page.search("8413919010",true);
