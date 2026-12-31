@@ -9,11 +9,8 @@ import { flagGroups, noticesFor, flagReviewIssue, listUrl } from "./flag-evidenc
 import { splitGuide, transferAlerts, transferEvidence, review232Transfers, compareNoteCoverage, noteLabels, notePdf } from "./hts-transfers.js?v=20270101-20";
 import { easternDay, mpfSchedule, formalMpfAmount } from "./fee-schedule.js?v=20261228-1";
 import { addItaCases, withAdCvdScopeUpdates } from "./adcvd-scope.js?v=20270101-19";
-import {
-  buildChineseSearchPlan,
-  normalizeSearchText,
-  splitSearchTerms
-} from "./chinese-search-helper.js?v=20260729-full-category-search-3";
+import { codeQuery } from "./product-finder.js?v=20270101-21";
+import { productLookup } from "./product-client.js?v=20270101-21";
 import {
   buildManualAssessmentState,
   calculateManualAssessments,
@@ -44,7 +41,6 @@ import {
 } from "./vehicle-duty-choice-engine.js?v=20260801-vehicle-choice-1";
 import { getChapterTitle } from "./chapter-titles.js?v=20260729-bilingual-chapters";
 import { ustrHeadings, periodAgrees, resolveUstrReview, reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading, conditionalExclusionFor } from "./ustr-301-exclusion-engine.js?v=20270101-release18";
-import { rankHtsSearchCandidates } from "./search-ranking.js?v=20260729-relevance-ranking-1";
 import {
   describeSection232Condition,
   selectSection232MetalCandidates
@@ -237,6 +233,8 @@ const els = {
   chapterSelect: document.querySelector("#chapterSelect"),
   loadChapter: document.querySelector("#loadChapter"),
   chapterFilter: document.querySelector("#chapterFilter"),
+  productResults: document.querySelector("#productResults"),
+  productNotice: document.querySelector("#productNotice"),
   resultTitle: document.querySelector("#resultTitle"),
   resultCount: document.querySelector("#resultCount"),
   searchGuide: document.querySelector("#searchGuide"),
@@ -893,9 +891,24 @@ function bindEvents() {
   });
   els.searchForm.addEventListener("submit", (event) => {
     event.preventDefault();
+    if(window.matchMedia?.("(max-width: 650px)").matches)els.queryInput.blur();
     search(els.queryInput.value.trim(), !shouldUseStaticApi());
   });
 
+  els.queryInput.addEventListener("focus", () => {
+    loadStaticData("manifest.json").then(m=>productLookup(m)).catch(()=>{});
+  },{once:true});
+  els.productResults.addEventListener("click",event=>{
+    if(!state.product)return;
+    const code=event.target.closest("[data-pick]")?.dataset.pick;
+    if(code && state.product.result.items.some(item=>item.code===code)){
+      void pickProduct(code,++state.searchRequest,true);
+    } else if(event.target.closest("[data-detail]") && state.selected){
+      setRail("detail");
+      els.detailTab.focus({preventScroll:true});
+      els.railTabs.scrollIntoView({block:"start"});
+    }
+  });
   els.searchGuide.addEventListener("click", event => {
     const code = event.target.closest("[data-successor]")?.dataset.successor;
     if (code && splitGuide(state.lastQuery)?.options.some(option=>option.code===code)) search(code);
@@ -1803,6 +1816,98 @@ function renderSplitGuide(guide, options) {
       code+'"><strong>'+escapeHtml(formatStaticHtsDigits(code))+' →</strong>'+escapeHtml(label)+'</button>').join("");
 }
 
+function clearProductList() {
+  state.product=null;
+  els.productResults.innerHTML="";
+  els.productResults.classList.add("hidden");
+  els.productNotice.classList.add("hidden");
+}
+
+function renderProductPreview() {
+  const {result,code,manual}=state.product;
+  const active=result.items.find(item=>item.code===code);
+  const others=result.items.filter(item=>item!==active);
+  const esc=escapeHtml;
+  const steps=result.steps.filter(step=>step.code.slice(0,8)===code.slice(0,8));
+  const hint=manual && result.steps.length
+    ? "已切换候选。请核对用途和额定输出功率，尤其是电脑、通信设备等专用电源。"
+    : result.hint;
+  const stepControls=steps.length?'<div class="product-steps" role="group" aria-label="选择额定输出功率">'+
+    steps.map(step=>'<button type="button" data-pick="'+step.code+'" aria-pressed="'+
+      ((manual||result.matched)&&step.code===code)+'">'+esc(step.label)+'</button>').join("")+'</div>':"";
+  const options=others.map(item=>'<button type="button" class="product-option" data-pick="'+item.code+'">'+
+    '<strong>'+formatStaticHtsDigits(item.code)+'</strong><span>'+esc(item.title)+'</span><small>普通税率 '+esc(item.general||"待核")+' ›</small></button>').join("");
+  els.productResults.classList.remove("hidden");
+  els.productNotice.classList.remove("hidden");
+  els.resultCount.textContent=result.total>result.items.length?"展示前 "+result.items.length+" 个候选":result.items.length+" 个候选";
+  els.productResults.innerHTML='<article class="product-main"><div class="product-top">'+
+    '<span>'+(manual?"当前选择":"首选参考")+'</span><strong tabindex="-1" id="pickedCode">'+formatStaticHtsDigits(code)+'</strong>'+
+    '<button class="text-action" type="button" data-detail disabled>查看税费 ↓</button></div>'+
+    '<h3>'+(result.label?esc(result.label)+" · ":"")+esc(active.title)+'</h3>'+
+    '<p>'+esc(hint)+'</p>'+stepControls+
+    '<div class="product-facts"><div>普通税率<b>'+esc(active.general||"待核")+'</b></div>'+
+    '<div>附加税估算<b data-extra>核对中</b></div><div>反倾销 / 反补贴<b data-case>核对中</b></div>'+
+    '<div>监管 / 认证<b data-flag>核对中</b></div></div>'+
+    '<div class="product-foot">按当前候选试算，归类待确认。未匹配仍需核对商品范围。</div></article>'+
+    (others.length?'<details class="product-options"><summary>查看其他 '+others.length+' 个候选税号</summary><div>'+options+'</div></details>':"");
+}
+
+function syncProductPreview(){
+  if(!state.product || state.product.code!==normalizeStaticHtsDigits(state.selected?.htsno))return;
+  const el=els.productResults,cn=state.origin==="CN";
+  el.querySelector("[data-detail]").disabled=false;
+  el.querySelector("[data-extra]").textContent=!cn?"见分项试算":state.dutyError?"待核":
+    state.dutyPending||!state.currentResult?"核对中":els.surchargeRate.textContent;
+  el.querySelector("[data-case]").textContent=!cn?"未接入":state.dutyPending||!state.currentResult?"核对中":
+    state.adAlert||transferAlerts(state.selected.htsno,state.syncSources).some(t=>t.id==="adcvdLocal")?"需复核":"未匹配";
+  el.querySelector("[data-flag]").textContent=!state.epaFlags||!state.fdaFlags?"数据待核":
+    state.certificationMatches.length?state.certificationMatches.length+" 项提示":"未匹配";
+}
+
+async function pickProduct(code,request,manual=false) {
+  const {result}=state.product;
+  const item=result.items.find(entry=>entry.code===code);
+  if(!item)return;
+  state.product={result,code,manual};
+  state.rows=state.visibleRows=[];
+  state.selected=null;
+  renderDetail(null);
+  renderProductPreview();
+  if(manual)els.productResults.querySelector("#pickedCode").focus();
+  try{
+    const data=await api("/api/search?q="+code);
+    if(request!==state.searchRequest)return;
+    const row=data.value.find(r=>normalizeStaticHtsDigits(r.htsno)===code);
+    if(!row || (row.general||"")!==item.general)throw Error("当前章节与候选税号不一致，请刷新页面核对。");
+    state.rows=state.visibleRows=hydrateDescriptionTranslations([row]);
+    const pending=selectRow(0);
+    syncProductPreview();
+    await pending;
+    if(request===state.searchRequest)syncProductPreview();
+  }catch(error){
+    if(request===state.searchRequest)showMessage("无法核对所选税号。"+error.message);
+  }
+}
+
+async function searchByName(query,request) {
+  showSearchPrompt("正在匹配商品与税号…");
+  const result=await productLookup(await loadStaticData("manifest.json"),query);
+  if(request!==state.searchRequest)return;
+  els.resultTitle.textContent="品名推荐 · "+query;
+  if(!result.items.length){
+    els.emptyState.textContent=result.hint;
+    return;
+  }
+  saveSearchHistory(query);
+  renderSearchHistory();
+  state.product={result};
+  // Render the first suggestion immediately. Tax lookups run only for
+  // the selected code, and never block a subsequent query or selection.
+  void pickProduct(result.items[0].code,request);
+  if(window.matchMedia?.("(max-width: 650px)").matches && document.activeElement!==els.queryInput)
+    els.resultTitle.scrollIntoView({block:"start"});
+}
+
 async function search(query, force = false, reveal = true) {
   const request = ++state.searchRequest;
   if (!query || ([...query].length < 2 && !/[\u3400-\u9fff]/.test(query))) {
@@ -1811,13 +1916,17 @@ async function search(query, force = false, reveal = true) {
     return;
   }
 
+  clearProductList();
+  const numeric=codeQuery(query);
+  if(numeric && !/^[0-9.\s]+$/.test(query))query=numeric;
   state.dataKind = "search";
   setMode("search");
   state.lastQuery = query;
   state.legacyLookup = null;
   els.queryInput.value = query;
-  setLoading(true);
+  setLoading(!!numeric);
   try {
+    if(!numeric)return await searchByName(query,request);
     const data = await api(`/api/search?q=${encodeURIComponent(query)}${force ? "&refresh=1" : ""}`);
     if (request !== state.searchRequest) return;
     const split = splitGuide(query);
@@ -1884,6 +1993,7 @@ async function search(query, force = false, reveal = true) {
 
 async function loadChapter(chapter, force = false) {
   const request = ++state.searchRequest;
+  clearProductList();
   state.lastChapter = chapter;
   els.chapterSelect.value = chapter;
   state.dataKind = "chapter";
@@ -1950,6 +2060,7 @@ function filterChapterRows() {
 }
 
 function renderRows(rows) {
+  if(state.product)return;
   els.resultCount.textContent = `${rows.length} 条`;
   els.emptyState.classList.toggle("hidden", rows.length > 0);
   els.resultsBody.innerHTML = rows
@@ -2844,12 +2955,13 @@ function finishProduct(row, adItems, rules = []) {
     state.certificationMatches.length ? `监管提示 ${state.certificationMatches.length} 项` : ""].filter(Boolean);
   if (!risks.length) risks.push("当前未匹配监管提示，仍需核对商品用途");
   els.riskSummary.innerHTML = risks.map(text => `<span class="${text.includes("已排除") ? "cleared" : text.includes("未匹配") ? "neutral" : ""}">${escapeHtml(text)}</span>`).join("");
-  const details = [els.surchargeBreakdown.textContent, state.adAlert, risks.join(" · "),
+  const details = [state.product ? "品名推荐，归类待确认" : "", els.surchargeBreakdown.textContent, state.adAlert, risks.join(" · "),
     ...state.certificationMatches.map(match => match.nameZh)].filter(Boolean).join(" / ");
   const snapshot = { origin: "CN", code: row.htsno, title: els.railProduct.textContent, general: row.general || "--",
     surcharge: els.surchargeRate.textContent, combined: [combined, unit].filter(Boolean).join(" "),
     day: easternDay(new Date()), time: Date.now(), details };
   state.currentResult = snapshot;
+  syncProductPreview();
   els.copyProduct.disabled = false;
   if (!state.dutyError) {
     library.viewed = updateViewed(library.viewed, snapshot);
@@ -3134,6 +3246,7 @@ function updateCertificationMatches(row) {
     now: Date.now()
   });
   renderCertificationPanel(row);
+  syncProductPreview();
 }
 
 function renderCertificationPanel(row) {
@@ -4750,8 +4863,8 @@ async function staticSearch(query, force = false) {
     throw new Error("请输入至少 2 个字符");
   }
 
-  const digits = normalizeStaticHtsDigits(originalQuery);
-  if (digits.length >= 4) {
+  const digits = codeQuery(originalQuery);
+  if (digits.length >= 2) {
     const expansion = await staticSearchByHts(digits, force);
     const hints = expansion.expanded
       ? [
@@ -4770,254 +4883,11 @@ async function staticSearch(query, force = false) {
     };
   }
 
-  const index = await loadStaticData("hts-search-index.json", force);
-  let plan = buildStaticSearchPlan(originalQuery);
-  if (hasChineseText(originalQuery) && !plan.aliasMatched) {
-    const translatedQuery = await translateSearchQueryInBrowser(originalQuery);
-    if (translatedQuery) {
-      plan = buildStaticSearchPlan(originalQuery, translatedQuery);
-    }
-  }
-  const ranked = rankHtsSearchCandidates(
-    buildStaticSearchCandidates(index.value || []),
-    plan,
-    { limit: 120 }
-  );
-  const rows = ranked.map((item) => item.row);
-  const exactMatches = rows.filter((row) => row.searchMatch?.tier === "exact").length;
-  const highRelevance = rows.filter((row) => row.searchMatch?.tier !== "related").length;
-  const relatedCandidates = rows.filter((row) => row.searchMatch?.tier === "related").length;
-
-  return {
-    originalQuery,
-    query: plan.displayQuery || originalQuery,
-    translated: plan.aliasMatched || Boolean(plan.translatedTerms?.length),
-    hints: plan.hints || [],
-    matchSummary: { exactMatches, highRelevance, relatedCandidates },
-    count: rows.length,
-    value: rows
-  };
+  return {originalQuery,query:originalQuery,value:[],count:0};
 }
 
 function buildStaticSearchCandidates(rows) {
   return buildClassificationCandidates(hydrateDescriptionTranslations(expandChapter91StatisticalRows(rows)));
-}
-
-function buildStaticSearchPlan(query, translatedQuery = "") {
-  return buildChineseSearchPlan(query, { translatedQuery });
-}
-
-function scoreStaticSearchRow(candidate, plan) {
-  const row = candidate.row;
-  const ownHaystack = normalizeSearchText(`${row.htsno || ""} ${candidate.ownText}`);
-  const parentHaystack = normalizeSearchText(candidate.parentText || "");
-  const descriptionHaystack = normalizeSearchText(candidate.ownText);
-  let score = 0;
-  let matches = 0;
-  let directMatches = 0;
-
-  for (const term of plan.terms) {
-    let termScore = scoreStaticSearchTerm(ownHaystack, term);
-    if (termScore <= 0 && !staticHasNegativeContext(parentHaystack, term)) {
-      termScore = Math.floor(scoreStaticSearchTerm(parentHaystack, term) * 0.35);
-    }
-    if (termScore > 0) {
-      if (staticDescriptionStartsWithTerm(descriptionHaystack, term)) {
-        termScore += 60;
-      }
-      score += termScore;
-      matches += 1;
-      directMatches += 1;
-    } else if (plan.requireAllTerms) {
-      return { score: 0, searchMatch: null };
-    }
-  }
-
-  for (const term of plan.chineseTerms || []) {
-    const termScore = scoreStaticSearchTerm(ownHaystack, term) || Math.floor(scoreStaticSearchTerm(parentHaystack, term) * 0.35);
-    if (termScore > 0) {
-      score += termScore + 15;
-      matches += 1;
-    }
-  }
-
-  const relatedMatches = scoreStaticSearchTerms(candidate, plan.relatedTerms || []);
-  const materialMatches = scoreStaticSearchTerms(candidate, plan.materialTerms || []);
-  if (relatedMatches.count) {
-    score += Math.round(relatedMatches.score * 0.75) + 35;
-    matches += relatedMatches.count;
-  }
-  if (materialMatches.count) {
-    score += Math.round(materialMatches.score * 0.5) + 30;
-    matches += materialMatches.count;
-  }
-
-  if (plan.hasProductMatch && directMatches === 0 && relatedMatches.count === 0) {
-    return { score: 0, searchMatch: null };
-  }
-  if (plan.hasProductMatch && directMatches === 0 && relatedMatches.count > 0 && plan.materialTerms.length && materialMatches.count === 0) {
-    return { score: 0, searchMatch: null };
-  }
-  if (!matches || matches < (plan.minimumMatches || 1)) {
-    return { score: 0, searchMatch: null };
-  }
-
-  const ownTermMatches = (plan.terms || []).filter((term) => scoreStaticSearchTerm(ownHaystack, term) > 0).length;
-  if (ownTermMatches >= 2) {
-    score += 45 + ownTermMatches * 15;
-  }
-
-  const htsDigits = normalizeStaticHtsDigits(row.htsno);
-  if (htsDigits && plan.chapterBoosts.has(htsDigits.slice(0, 2))) {
-    score += 80;
-  }
-  for (const prefix of plan.prefixBoosts || []) {
-    if (htsDigits.startsWith(prefix)) {
-      score += prefix.length >= 6 ? 260 : prefix.length >= 4 ? 170 : 90;
-    }
-  }
-
-  const finalScore = score + scoreStaticCodeSpecificity(row, plan) - scoreStaticAccessoryPenalty(row, plan);
-  const tier = directMatches > 0 ? "direct" : "related";
-  const reasons = [];
-  if (plan.productLabels?.length) {
-    reasons.push(`品类：${plan.productLabels[0]}`);
-  }
-  if (materialMatches.count && plan.materialLabels?.length) {
-    reasons.push(`材质：${plan.materialLabels[0]}`);
-  }
-  if (tier === "related") {
-    reasons.push("相似用途或归类描述");
-  } else if (plan.translatedTerms?.length && !plan.aliasMatched) {
-    reasons.push("中文品名自动扩展");
-  }
-  return {
-    score: Math.max(0, finalScore),
-    searchMatch: {
-      tier,
-      reasons: reasons.length ? reasons : ["品名描述匹配"]
-    }
-  };
-}
-
-function scoreStaticSearchTerms(candidate, terms) {
-  const ownHaystack = normalizeSearchText(`${candidate.row.htsno || ""} ${candidate.ownText}`);
-  const parentHaystack = normalizeSearchText(candidate.parentText || "");
-  let score = 0;
-  let count = 0;
-  for (const term of terms) {
-    let termScore = scoreStaticSearchTerm(ownHaystack, term);
-    if (termScore <= 0 && !staticHasNegativeContext(parentHaystack, term)) {
-      termScore = Math.floor(scoreStaticSearchTerm(parentHaystack, term) * 0.35);
-    }
-    if (termScore > 0) {
-      score += termScore;
-      count += 1;
-    }
-  }
-  return { score, count };
-}
-
-function scoreStaticAccessoryPenalty(row, plan) {
-  const text = normalizeSearchText(`${row.description || ""} ${row.descriptionZh || ""}`);
-  const queryTerms = [...(plan.terms || []), ...(plan.chineseTerms || [])].map((term) => normalizeSearchText(term));
-  let penalty = 0;
-
-  if (queryTerms.some((term) => term === "mango" || term === "mangoes" || term === "芒果") && /\bmangosteens?\b/.test(text)) {
-    penalty += 260;
-  }
-  if (queryTerms.some((term) => term.includes("christmas tree") || term === "圣诞树") && /\bartificial\b/.test(text)) {
-    penalty += 260;
-  }
-
-  const watchQuery = (plan.prefixBoosts || []).some((prefix) => ["9101", "9102", "9103", "9105"].includes(prefix));
-  if (watchQuery && /^straps,\s*bands\s+or\s+bracelets\s+entered\s+with\s+watches/.test(text)) {
-    penalty += 220;
-  }
-  const apparelQuery = queryTerms.some((term) =>
-    ["apparel", "clothing", "garment", "garments", "wearing apparel", "服饰", "服装", "衣服", "衣物", "成衣"].includes(term)
-  );
-  if (apparelQuery && /^garments\s+described\s+in\s+heading\b/.test(text)) {
-    penalty += 180;
-  }
-  return penalty;
-}
-
-function staticHasNegativeContext(haystack, term) {
-  const normalized = String(term || "").toLowerCase().trim();
-  if (!normalized || hasChineseText(normalized)) {
-    return false;
-  }
-  const pattern = escapeRegExpForSearch(normalized).replace(/\s+/g, "\\s+");
-  return new RegExp(`\\b(?:except|excluding|exclude|other\\s+than|not)\\b[^.;:]{0,90}${pattern}`, "i").test(haystack);
-}
-
-function scoreStaticCodeSpecificity(row, plan = {}) {
-  const digits = normalizeStaticHtsDigits(row.htsno);
-  let score = 0;
-
-  if (digits.length >= 10) {
-    score += 120;
-  } else if (digits.length >= 8) {
-    score += 95;
-  } else if (digits.length >= 6) {
-    score += 45;
-  } else if (digits.length >= 4) {
-    score += 5;
-  }
-
-  if (String(row.general || "").trim()) {
-    score += 30;
-  } else {
-    score -= 30;
-  }
-
-  if (plan.aliasMatched && digits.length < 8) {
-    score -= 220;
-  } else if (plan.aliasMatched && digits.length < 10) {
-    score -= 70;
-  }
-
-  if (String(row.description || "").trim().endsWith(":")) {
-    score -= 20;
-  }
-
-  return score;
-}
-
-function staticDescriptionStartsWithTerm(description, term) {
-  const normalized = String(term || "").toLowerCase().trim();
-  if (!normalized) {
-    return false;
-  }
-  if (hasChineseText(normalized)) {
-    return description.startsWith(normalized);
-  }
-  const pattern = escapeRegExpForSearch(normalized).replace(/\s+/g, "\\s+");
-  return new RegExp(`^${pattern}([^a-z0-9]|$)`, "i").test(description);
-}
-
-function scoreStaticSearchTerm(haystack, term) {
-  const normalized = String(term || "").toLowerCase().trim();
-  if (!normalized) {
-    return 0;
-  }
-
-  if (hasChineseText(normalized)) {
-    return haystack.includes(normalized) ? 40 : 0;
-  }
-
-  const pattern = escapeRegExpForSearch(normalized).replace(/\s+/g, "\\s+");
-  const boundaryPattern = new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`, "i");
-  if (boundaryPattern.test(haystack)) {
-    return 20 + Math.min(35, normalized.length);
-  }
-
-  return normalized.length >= 4 && haystack.includes(normalized) ? 8 : 0;
-}
-
-function escapeRegExpForSearch(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function staticSearchByHts(digits, force = false) {
@@ -5361,6 +5231,7 @@ function setLoading(isLoading) {
 }
 
 function showSearchPrompt(message = "请输入品名或 HTS CODE 查询。") {
+  clearProductList();
   state.rows = [];
   state.visibleRows = [];
   state.selected = null;
@@ -5374,6 +5245,7 @@ function showSearchPrompt(message = "请输入品名或 HTS CODE 查询。") {
 }
 
 function showMessage(message) {
+  clearProductList();
   state.rows = [];
   state.visibleRows = [];
   state.selected = null;
@@ -5431,61 +5303,6 @@ function hydrateDescriptionRow(row = {}) {
       ? row.classificationPath.map((item) => hydrateDescriptionRow(item))
       : row.classificationPath
   };
-}
-
-const clientSearchTranslationStorageKey = "hts-search-translations-v1";
-
-async function translateSearchQueryInBrowser(text) {
-  const normalized = String(text || "").trim();
-  if (!normalized || !hasChineseText(normalized)) {
-    return "";
-  }
-  try {
-    const cache = JSON.parse(localStorage.getItem(clientSearchTranslationStorageKey) || "{}");
-    const cached = String(cache[normalized] || "").trim();
-    if (cached && !hasChineseText(cached)) {
-      return cached;
-    }
-    const translated = await translateTextWithMyMemory(normalized, "zh-CN|en");
-    if (!translated || hasChineseText(translated) || translated.toLowerCase() === normalized.toLowerCase()) {
-      return "";
-    }
-    cache[normalized] = translated;
-    const entries = Object.entries(cache).slice(-300);
-    localStorage.setItem(clientSearchTranslationStorageKey, JSON.stringify(Object.fromEntries(entries)));
-    return translated;
-  } catch {
-    return "";
-  }
-}
-
-async function translateTextWithMyMemory(text, langpair) {
-  try {
-    const params = new URLSearchParams({ q: text, langpair });
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-    const response = await fetch(`https://api.mymemory.translated.net/get?${params}`, {
-      headers: { accept: "application/json" },
-      signal: controller.signal
-    }).finally(() => clearTimeout(timeout));
-    if (!response.ok) {
-      return "";
-    }
-    const data = await response.json();
-    return decodeHtmlText(data.responseData?.translatedText || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-function decodeHtmlText(value) {
-  const textarea = document.createElement("textarea");
-  textarea.innerHTML = String(value || "");
-  return textarea.value;
-}
-
-function hasChineseText(value) {
-  return /[\u3400-\u9fff]/.test(String(value || ""));
 }
 
 function escapeHtml(value) {

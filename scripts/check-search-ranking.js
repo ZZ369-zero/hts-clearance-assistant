@@ -1,3 +1,4 @@
+import { createFinder } from "../public/product-finder.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { buildChineseSearchPlan } from "../public/chinese-search-helper.js";
 import {
@@ -34,6 +35,13 @@ const probes = [
   { query: "咖啡机", prefixes: ["8516"], topCount: 4 },
   { query: "鞋", prefixes: ["64"], topCount: 8 }
 ];
+
+const findProduct=createFinder(readJson("../public/data/product-index.json"));
+for (const probe of [...probes,{query:"塑料玩具",prefixes:["9503"],topCount:5}]) {
+  const top=findProduct(probe.query).items.slice(0,probe.topCount);
+  assert(top.length && top.every(item=>probe.prefixes.some(p=>item.code.startsWith(p))),
+    "品名首选及备选偏离预期范围 "+probe.query);
+}
 
 for (const probe of probes) {
   const plan = buildChineseSearchPlan(probe.query);

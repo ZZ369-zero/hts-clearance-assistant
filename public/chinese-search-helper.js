@@ -5,7 +5,12 @@ export function buildChineseSearchPlan(query, { translatedQuery = "" } = {}) {
   const catalogMatches = chineseSearchCatalog
     .map((entry) => ({
       ...entry,
-      matchedTerms: entry.terms.filter((term) => normalizedQuery.includes(normalizeSearchText(term)))
+      matchedTerms: entry.terms.filter((term) => {
+        const key = normalizeSearchText(term);
+        return /^[a-z0-9]+$/i.test(key)
+          ? normalizedQuery.split(/[^a-z0-9]+/i).includes(key)
+          : normalizedQuery.includes(key);
+      })
     }))
     .filter((entry) => entry.matchedTerms.length)
     .sort((a, b) => longestTermLength(b.matchedTerms) - longestTermLength(a.matchedTerms));

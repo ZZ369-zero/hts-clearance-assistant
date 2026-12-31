@@ -301,6 +301,9 @@ jobs:
       - name: Build HTS translation review queue
         run: node scripts/export-description-review.js
 
+      - name: Rebuild product search after final translation selection
+        run: node scripts/product-index.js
+
       - name: Run HTS search ranking checks
         run: npm run check:search-ranking
 

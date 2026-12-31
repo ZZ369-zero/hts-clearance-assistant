@@ -1,3 +1,4 @@
+import { buildProductIndex } from "./product-index.js";
 import { validateFlagRefresh } from "../public/flag-evidence.js";
 import { feedMinutes } from "../public/source-health.js";
 import { isDeepStrictEqual } from "node:util";
@@ -249,6 +250,7 @@ async function main() {
         throw Error("Unexpected drop over 20% in " + key + ". Verify the source before publishing.");
     }
     await writeJson(path.join(dataDir, "manifest.json"), manifest);
+    await writeJson(path.join(dataDir, "product-index.json"), buildProductIndex());
   } finally {
     if (server) {
       server.kill("SIGTERM");

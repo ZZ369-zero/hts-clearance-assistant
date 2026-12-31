@@ -7,10 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import { chineseSearchCatalog } from "./public/search-catalog.js";
-import { buildChineseSearchPlan } from "./public/chinese-search-helper.js";
+import { codeQuery, createFinder } from "./public/product-finder.js";
 import { expandChapter91StatisticalRows } from "./public/chapter91-statistical-notes.js";
-import { buildClassificationCandidates, expandHtsPrefixRows } from "./public/description-helper.js";
-import { rankHtsSearchCandidates } from "./public/search-ranking.js";
+import { expandHtsPrefixRows } from "./public/description-helper.js";
 import { chapterTitleCatalog } from "./public/chapter-titles.js";
 import {
   describeSection232Condition,
@@ -292,72 +291,6 @@ const syncSources = [
     description: "用于按 HTS CODE 提示 AD/CVD 命中，来源为本地整理表并关联官方 ACCESS。"
   }
 ];
-
-const chineseAliases = new Map([
-  ["咖啡", "coffee"],
-  ["咖啡机", "coffee maker"],
-  ["茶", "tea"],
-  ["手机", "cellular phone"],
-  ["电话", "telephone"],
-  ["电脑", "computer"],
-  ["笔记本电脑", "laptop computer"],
-  ["耳机", "headphones"],
-  ["鞋", "footwear shoes"],
-  ["服装", "apparel clothing"],
-  ["衣服", "apparel clothing"],
-  ["服饰", "apparel clothing garment garments"],
-  ["衣物", "apparel clothing garment garments"],
-  ["成衣", "apparel clothing garment garments"],
-  ["无人机", "unmanned aircraft"],
-  ["无人飞行器", "unmanned aircraft"],
-  ["钟表", "watch watches clock clocks"],
-  ["手表", "watch watches"],
-  ["滴剂", "medicaments drops measured doses"],
-  ["滴液", "medicaments drops measured doses"],
-  ["眼药水", "medicaments primarily affecting the eyes"],
-  ["生物制品", "antisera blood fractions immunological products vaccines cell cultures"],
-  ["生物制剂", "antisera blood fractions immunological products vaccines cell cultures"],
-  ["疫苗", "vaccines"],
-  ["血清", "antisera sera"],
-  ["药品", "medicaments pharmaceutical products"],
-  ["药物", "medicaments pharmaceutical products"],
-  ["医药", "pharmaceutical products"],
-  ["医疗器械", "medical surgical dental veterinary instruments appliances"],
-  ["医疗设备", "medical surgical dental veterinary instruments appliances"],
-  ["X 光/辐射设备", "x-ray apparatus radiation-emitting apparatus"],
-  ["X光/辐射设备", "x-ray apparatus radiation-emitting apparatus"],
-  ["X 光", "x-ray apparatus"],
-  ["X光", "x-ray apparatus"],
-  ["X射线", "x-ray apparatus"],
-  ["辐射设备", "radiation-emitting apparatus"],
-  ["棉签", "swab swabs flocked swabs"],
-  ["玩具", "toy"],
-  ["家具", "furniture"],
-  ["灯", "lamp lighting"],
-  ["电池", "battery"],
-  ["太阳能板", "solar panel"],
-  ["自行车", "bicycle"],
-  ["眼镜", "spectacles eyewear"],
-  ["包", "bag handbag"],
-  ["箱包", "luggage bag"],
-  ["塑料", "plastic"],
-  ["钢", "steel"],
-  ["铝", "aluminum"],
-  ["木制品", "wood article"],
-  ["陶瓷", "ceramic"],
-  ["纺织品", "textile"],
-  ["螺丝", "screw fastener"],
-  ["泵", "pump"],
-  ["阀门", "valve"],
-  ["轴承", "bearing"],
-  ["化妆品", "cosmetic"],
-  ["食品", "food preparation"],
-  ["纸", "paper paperboard"],
-  ["纸张", "paper paperboard"],
-  ["纸板", "paperboard"],
-  ["热敏纸", "thermal paper heat-sensitive paper"],
-  ["收银纸", "thermal paper"]
-]);
 
 const exactDescriptionTranslations = new Map([
   [
@@ -1552,39 +1485,38 @@ async function handleApi(req, res, url) {
 
   if (url.pathname === "/api/search") {
     const originalQuery = (url.searchParams.get("q") || "").trim();
-    if ([...originalQuery].length < 2 && !hasChineseText(originalQuery) && !chineseAliases.has(originalQuery)) {
+    if ([...originalQuery].length < 2 && !hasChineseText(originalQuery)) {
       sendJson(res, 400, { error: "请输入至少 2 个字符" });
       return;
     }
 
     const force = url.searchParams.get("refresh") === "1";
-    const searchPlan = buildServerSearchPlan(originalQuery);
-    const htsDigits = normalizeHtsDigits(originalQuery);
-    const prefixExpansion = htsDigits.length >= 4
-      ? await searchStaticHtsPrefixRows(htsDigits)
-      : null;
-    let rows = prefixExpansion
-      ? prefixExpansion.rows
-      : hasChineseText(originalQuery)
-        ? await searchStaticIndexRowsByPlan(searchPlan)
-        : await searchHtsRowsByPlan(searchPlan, force);
-    if (!rows.length) {
-      rows = await findHtsFallbackRows(searchPlan.primaryQuery, force);
+    const htsDigits = codeQuery(originalQuery);
+    if (!htsDigits) {
+      const catalog = await getProductCatalog();
+      const result = catalog.find(originalQuery);
+      const value = result.items.map(item=>catalog.rows.get(item.code));
+      sendJson(res,200,{ originalQuery, query:originalQuery, translated:false, hints:[result.hint],
+        recommendations:result, count:value.length, value });
+      return;
     }
+    const prefixExpansion = await searchStaticHtsPrefixRows(htsDigits);
+    let rows = prefixExpansion.rows;
+    if (!rows.length) rows = await findHtsFallbackRows(htsDigits, force);
     const exactMatches = rows.filter((row) => row.searchMatch?.tier === "exact").length;
     const highRelevance = rows.filter((row) => row.searchMatch?.tier !== "related").length;
     const relatedCandidates = rows.filter((row) => row.searchMatch?.tier === "related").length;
     sendJson(res, 200, {
       originalQuery,
-      query: searchPlan.displayQuery,
-      translated: searchPlan.aliasMatched || searchPlan.displayQuery !== originalQuery,
+      query: originalQuery,
+      translated: false,
       hints: prefixExpansion?.expanded
         ? [
             `已按 ${htsDigits.length} 位父级编码展开`,
             `展示 ${prefixExpansion.total} 个完整 10 位 HTS CODE`,
             ...(prefixExpansion.truncated ? ["结果较多，当前显示前 300 条"] : [])
           ]
-        : searchPlan.hints || [],
+        : [],
       matchSummary: { exactMatches, highRelevance, relatedCandidates },
       count: rows.length,
       value: rows
@@ -2793,367 +2725,25 @@ function normalizeHtsDigits(value) {
   return String(value || "").replace(/\D/g, "");
 }
 
-function expandQuery(query) {
-  const direct = chineseAliases.get(query);
-  if (direct) {
-    return direct;
-  }
-
-  if (!/[\u3400-\u9fff]/.test(query)) {
-    return query;
-  }
-
-  const matches = [];
-  for (const [term, english] of chineseAliases.entries()) {
-    if (query.includes(term)) {
-      matches.push(english);
-    }
-  }
-  return matches.length ? [...new Set(matches)].join(" ") : query;
-}
-
-function buildServerSearchPlan(query) {
-  const originalQuery = cleanValue(query);
-  const normalizedQuery = normalizeSearchText(originalQuery);
-  const digits = normalizeHtsDigits(originalQuery);
-
-  if (digits.length >= 4 || !hasChineseText(originalQuery)) {
-    return {
-      originalQuery,
-      primaryQuery: originalQuery,
-      queries: [originalQuery],
-      displayQuery: originalQuery,
-      aliasMatched: false,
-      plan: {
-        terms: splitSearchTerms(normalizedQuery),
-        chineseTerms: hasChineseText(originalQuery) ? [normalizedQuery] : [],
-        chapterBoosts: new Set(),
-        prefixBoosts: [],
-        requireAllTerms: !digits,
-        minimumMatches: 1
-      }
-    };
-  }
-
-  const catalogPlan = buildChineseSearchPlan(originalQuery);
-  const legacyExpanded = expandQuery(originalQuery);
-  const legacyTerms = !catalogPlan.aliasMatched && legacyExpanded !== originalQuery ? splitSearchTerms(legacyExpanded) : [];
-  const terms = [
-    ...new Set([
-      ...(catalogPlan.terms || []),
-      ...legacyTerms.map(normalizeSearchText)
-    ].filter(Boolean))
-  ];
-  const chineseTerms = [
-    ...new Set([
-      ...(catalogPlan.chineseTerms || []),
-      normalizedQuery
-    ].filter(Boolean))
-  ];
-  const queries = buildServerSearchQueries(terms, originalQuery);
-  return {
-    originalQuery,
-    primaryQuery: queries[0] || originalQuery,
-    queries,
-    displayQuery: terms.length ? terms.slice(0, 6).join(" / ") : originalQuery,
-    aliasMatched: catalogPlan.aliasMatched || legacyTerms.length > 0,
-    hints: catalogPlan.hints || [],
-    plan: {
-      ...catalogPlan,
-      aliasMatched: catalogPlan.aliasMatched || legacyTerms.length > 0,
-      terms,
-      chineseTerms,
-      requireAllTerms: false,
-      minimumMatches: 1
-    }
-  };
-}
-
-function buildServerSearchQueries(terms, originalQuery) {
-  const queries = [];
-  for (const term of terms) {
-    if (term && !queries.includes(term)) {
-      queries.push(term);
-    }
-  }
-  const compact = terms.slice(0, 4).join(" ").trim();
-  if (compact && !queries.includes(compact)) {
-    queries.unshift(compact);
-  }
-  if (!queries.length) {
-    queries.push(originalQuery);
-  }
-  return queries.slice(0, 10);
-}
-
-async function searchHtsRowsByPlan(searchPlan, force = false) {
-  const rowsByKey = new Map();
-
-  for (const query of searchPlan.queries) {
-    const data = await usitcJson(
-      `search?keyword=${encodeURIComponent(query)}`,
-      `search:${query}`,
-      ttl.search,
-      force
-    );
-    const rows = await normalizeSearchRows(getRows(data), query, force);
-    for (const row of rows) {
-      const key = `${row.htsno}|${row.description}|${row.general}`;
-      if (!rowsByKey.has(key)) {
-        rowsByKey.set(key, row);
-      }
-    }
-  }
-
-  const rows = [...rowsByKey.values()];
-  if (!rows.length) {
-    return [];
-  }
-
-  return rankRowsBySearchPlan(rows, searchPlan.plan).slice(0, 300);
-}
-
-async function searchStaticIndexRowsByPlan(searchPlan) {
-  const indexPath = path.join(publicDir, "data", "hts-search-index.json");
-  const data = JSON.parse(await readFile(indexPath, "utf8"));
-  return rankHtsSearchCandidates(
-    buildClassificationCandidates(data.value || []),
-    searchPlan.plan,
-    { limit: 300 }
-  ).map((item) => item.row);
-}
-
-function buildServerSearchCandidates(rows) {
-  return buildClassificationCandidates(rows);
-}
-
-function rankRowsBySearchPlan(rows, plan) {
-  return rankHtsSearchCandidates(
-    buildServerSearchCandidates(rows),
-    plan,
-    { limit: 300 }
-  ).map((item) => item.row);
-}
-
-function scoreServerSearchCandidate(candidate, plan) {
-  const row = candidate.row;
-  const ownHaystack = normalizeSearchText(`${row.htsno || ""} ${candidate.ownText || ""}`);
-  const parentHaystack = normalizeSearchText(candidate.parentText || "");
-  const descriptionHaystack = normalizeSearchText(candidate.ownText || "");
-  let score = 0;
-  let matches = 0;
-  let directMatches = 0;
-
-  for (const term of plan.terms || []) {
-    let termScore = scoreSearchTerm(ownHaystack, term);
-    if (termScore <= 0 && !hasNegativeSearchContext(parentHaystack, term)) {
-      termScore = Math.floor(scoreSearchTerm(parentHaystack, term) * 0.35);
-    }
-    if (termScore > 0) {
-      score += staticDescriptionStartsWithTermServer(descriptionHaystack, term) ? termScore + 60 : termScore;
-      matches += 1;
-      directMatches += 1;
-    } else if (plan.requireAllTerms) {
-      return 0;
-    }
-  }
-
-  for (const term of plan.chineseTerms || []) {
-    const termScore = scoreSearchTerm(ownHaystack, term) || Math.floor(scoreSearchTerm(parentHaystack, term) * 0.35);
-    if (termScore > 0) {
-      score += termScore + 15;
-      matches += 1;
-    }
-  }
-
-  const relatedMatches = scoreServerCandidateTerms(candidate, plan.relatedTerms || []);
-  const materialMatches = scoreServerCandidateTerms(candidate, plan.materialTerms || []);
-  if (relatedMatches.count) {
-    score += Math.round(relatedMatches.score * 0.75) + 35;
-    matches += relatedMatches.count;
-  }
-  if (materialMatches.count) {
-    score += Math.round(materialMatches.score * 0.5) + 30;
-    matches += materialMatches.count;
-  }
-  if (plan.hasProductMatch && directMatches === 0 && relatedMatches.count === 0) {
-    return 0;
-  }
-  if (plan.hasProductMatch && directMatches === 0 && relatedMatches.count > 0 && plan.materialTerms?.length && materialMatches.count === 0) {
-    return 0;
-  }
-  if (!matches || matches < (plan.minimumMatches || 1)) {
-    return 0;
-  }
-
-  const ownTermMatches = (plan.terms || []).filter((term) => scoreSearchTerm(ownHaystack, term) > 0).length;
-  if (ownTermMatches >= 2) {
-    score += 45 + ownTermMatches * 15;
-  }
-
-  const htsDigits = normalizeHtsDigits(row.htsno);
-  if (htsDigits && plan.chapterBoosts?.has(htsDigits.slice(0, 2))) {
-    score += 80;
-  }
-  for (const prefix of plan.prefixBoosts || []) {
-    if (htsDigits.startsWith(prefix)) {
-      score += prefix.length >= 6 ? 260 : prefix.length >= 4 ? 170 : 90;
-    }
-  }
-
-  return score + scoreSearchSpecificity(row, plan) - scoreServerAccessoryPenalty(row, plan);
+// Keep the full rows for existing API clients. Cache only within one
+// snapshot, including translation-only rebuilds of the lightweight index.
+let productCache;
+async function getProductCatalog() {
+  const files=["product-index","hts-search-index","manifest"].map(f=>path.join(publicDir,"data",f+".json"));
+  const key=(await Promise.all(files.map(f=>stat(f)))).map(s=>s.mtimeMs+"-"+s.size).join("/");
+  if(productCache?.key===key)return productCache;
+  const [index,source,manifest]=await Promise.all(files.map(async f=>JSON.parse(await readFile(f,"utf8"))));
+  if(index.generatedAt!==source.generatedAt || index.release!==manifest.release.name ||
+     index.htsFetchedAt!==manifest.htsFetchedAt)throw Error("品名索引与税表不一致");
+  const rows=new Map(source.value.map(r=>[normalizeHtsDigits(r.htsno),r]));
+  productCache={key,find:createFinder(index),rows};
+  return productCache;
 }
 
 async function searchStaticHtsPrefixRows(digits) {
   const chapterPath = path.join(publicDir, "data", "chapters", `${digits.slice(0, 2)}.json`);
   const data = JSON.parse(await readFile(chapterPath, "utf8"));
   return expandHtsPrefixRows(expandChapter91StatisticalRows(data.value || []), digits, { limit: 300 });
-}
-
-function scoreServerCandidateTerms(candidate, terms) {
-  const ownHaystack = normalizeSearchText(`${candidate.row.htsno || ""} ${candidate.ownText || ""}`);
-  const parentHaystack = normalizeSearchText(candidate.parentText || "");
-  let score = 0;
-  let count = 0;
-  for (const term of terms) {
-    let termScore = scoreSearchTerm(ownHaystack, term);
-    if (termScore <= 0 && !hasNegativeSearchContext(parentHaystack, term)) {
-      termScore = Math.floor(scoreSearchTerm(parentHaystack, term) * 0.35);
-    }
-    if (termScore > 0) {
-      score += termScore;
-      count += 1;
-    }
-  }
-  return { score, count };
-}
-
-function scoreServerSearchRow(row, plan) {
-  const haystack = normalizeSearchText(`${row.htsno || ""} ${row.description || ""} ${row.descriptionZh || ""}`);
-  const description = normalizeSearchText(`${row.description || ""} ${row.descriptionZh || ""}`);
-  let score = 0;
-  let matches = 0;
-
-  for (const term of plan.terms || []) {
-    const termScore = scoreSearchTerm(haystack, term);
-    if (termScore > 0) {
-      score += staticDescriptionStartsWithTermServer(description, term) ? termScore + 60 : termScore;
-      matches += 1;
-    } else if (plan.requireAllTerms) {
-      return 0;
-    }
-  }
-
-  for (const term of plan.chineseTerms || []) {
-    const termScore = scoreSearchTerm(haystack, term);
-    if (termScore > 0) {
-      score += termScore + 15;
-      matches += 1;
-    }
-  }
-
-  if (!matches || matches < (plan.minimumMatches || 1)) {
-    return 0;
-  }
-
-  const ownTermMatches = (plan.terms || []).filter((term) => scoreSearchTerm(haystack, term) > 0).length;
-  if (ownTermMatches >= 2) {
-    score += 45 + ownTermMatches * 15;
-  }
-
-  const htsDigits = normalizeHtsDigits(row.htsno);
-  if (htsDigits && plan.chapterBoosts?.has(htsDigits.slice(0, 2))) {
-    score += 80;
-  }
-  for (const prefix of plan.prefixBoosts || []) {
-    if (htsDigits.startsWith(prefix)) {
-      score += prefix.length >= 6 ? 260 : prefix.length >= 4 ? 170 : 90;
-    }
-  }
-
-  return score + scoreSearchSpecificity(row, plan) - scoreServerAccessoryPenalty(row, plan);
-}
-
-function scoreServerAccessoryPenalty(row, plan) {
-  const text = normalizeSearchText(`${row.description || ""} ${row.descriptionZh || ""}`);
-  const queryTerms = [...(plan.terms || []), ...(plan.chineseTerms || [])].map((term) => normalizeSearchText(term));
-  let penalty = 0;
-
-  if (queryTerms.some((term) => term === "mango" || term === "mangoes" || term === "芒果") && /\bmangosteens?\b/.test(text)) {
-    penalty += 260;
-  }
-  if (queryTerms.some((term) => term.includes("christmas tree") || term === "圣诞树") && /\bartificial\b/.test(text)) {
-    penalty += 260;
-  }
-
-  const watchQuery = (plan.prefixBoosts || []).some((prefix) => ["9101", "9102", "9103", "9105"].includes(prefix));
-  if (watchQuery && /^straps,\s*bands\s+or\s+bracelets\s+entered\s+with\s+watches/.test(text)) {
-    penalty += 220;
-  }
-  const apparelQuery = queryTerms.some((term) =>
-    ["apparel", "clothing", "garment", "garments", "wearing apparel", "服饰", "服装", "衣服", "衣物", "成衣"].includes(term)
-  );
-  if (apparelQuery && /^garments\s+described\s+in\s+heading\b/.test(text)) {
-    penalty += 180;
-  }
-  return penalty;
-}
-
-function scoreSearchTerm(haystack, term) {
-  const normalized = normalizeSearchText(term);
-  if (!normalized) {
-    return 0;
-  }
-  if (hasChineseText(normalized)) {
-    return haystack.includes(normalized) ? 40 : 0;
-  }
-  const pattern = escapeRegExp(normalized).replace(/\s+/g, "\\s+");
-  const boundaryPattern = new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`, "i");
-  if (boundaryPattern.test(haystack)) {
-    return 20 + Math.min(35, normalized.length);
-  }
-  return normalized.length >= 4 && haystack.includes(normalized) ? 8 : 0;
-}
-
-function hasNegativeSearchContext(haystack, term) {
-  const normalized = normalizeSearchText(term);
-  if (!normalized || hasChineseText(normalized)) {
-    return false;
-  }
-  const pattern = escapeRegExp(normalized).replace(/\s+/g, "\\s+");
-  return new RegExp(`\\b(?:except|excluding|exclude|other\\s+than|not)\\b[^.;:]{0,90}${pattern}`, "i").test(haystack);
-}
-
-function staticDescriptionStartsWithTermServer(description, term) {
-  const normalized = normalizeSearchText(term);
-  if (!normalized) {
-    return false;
-  }
-  if (hasChineseText(normalized)) {
-    return description.startsWith(normalized);
-  }
-  const pattern = escapeRegExp(normalized).replace(/\s+/g, "\\s+");
-  return new RegExp(`^${pattern}([^a-z0-9]|$)`, "i").test(description);
-}
-
-function splitSearchTerms(value) {
-  return String(value || "")
-    .split(/[\s,，;；/、|]+/)
-    .map((term) => term.trim())
-    .filter(Boolean);
-}
-
-function normalizeSearchText(value) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/[’`]/g, "'")
-    .replace(/[，。；：、（）【】]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function longestTermLength(terms) {
-  return Math.max(0, ...terms.map((term) => [...String(term || "")].length));
 }
 
 function normalizeRows(rows) {
@@ -3197,40 +2787,6 @@ function getSupplementalChapter99Rows(policyRules = {}) {
 
 function getSupplementalChapter99Row(code, supplementalRows = forcedLabor301SupplementalRows) {
   return supplementalRows.find((row) => cleanValue(row.htsno) === cleanValue(code)) || null;
-}
-
-async function normalizeSearchRows(rows, query, force = false) {
-  const normalized = normalizeRows(rows);
-  const parentContextCache = new Map();
-
-  for (const row of normalized) {
-    if (!needsParentContext(row)) {
-      continue;
-    }
-
-    const parentQueries = getParentContextQueries(row.htsno || query);
-    for (const parentQuery of parentQueries) {
-      let parentRows = parentContextCache.get(parentQuery);
-      if (!parentRows) {
-        const parentData = await usitcJson(
-          `search?keyword=${encodeURIComponent(parentQuery)}`,
-          `search:${parentQuery}`,
-          ttl.search,
-          force
-        );
-        parentRows = normalizeRows(getRows(parentData));
-        parentContextCache.set(parentQuery, parentRows);
-      }
-
-      const parent = findBestParentContext(row, parentRows);
-      if (parent) {
-        mergeInheritedFields(row, parent);
-        break;
-      }
-    }
-  }
-
-  return rankSearchRows(normalized);
 }
 
 async function findHtsFallbackRows(query, force = false) {
@@ -3282,43 +2838,6 @@ async function findHtsFallbackRows(query, force = false) {
   return [];
 }
 
-function rankSearchRows(rows) {
-  return [...rows].sort((a, b) => scoreSearchSpecificity(b) - scoreSearchSpecificity(a) || String(a.htsno || "").localeCompare(String(b.htsno || "")));
-}
-
-function scoreSearchSpecificity(row, plan = {}) {
-  const digits = normalizeHtsDigits(row.htsno);
-  let score = 0;
-
-  if (digits.length >= 10) {
-    score += 120;
-  } else if (digits.length >= 8) {
-    score += 95;
-  } else if (digits.length >= 6) {
-    score += 45;
-  } else if (digits.length >= 4) {
-    score += 5;
-  }
-
-  if (String(row.general || "").trim()) {
-    score += 30;
-  } else {
-    score -= 30;
-  }
-
-  if (plan.aliasMatched && digits.length < 8) {
-    score -= 220;
-  } else if (plan.aliasMatched && digits.length < 10) {
-    score -= 70;
-  }
-
-  if (String(row.description || "").trim().endsWith(":")) {
-    score -= 20;
-  }
-
-  return score;
-}
-
 function applyRowInheritance(rows) {
   const stack = [];
   return rows.map((row) => {
@@ -3335,33 +2854,12 @@ function applyRowInheritance(rows) {
   });
 }
 
-function needsParentContext(row) {
-  const digits = normalizeHtsDigits(row.htsno);
-  return digits.length >= 8 && needsInheritedDutyFields(row);
-}
-
 function needsInheritedDutyFields(row) {
   return !row.general || !row.special && !row.other || !(row.additionalDutyCodes || []).length;
 }
 
 function hasInheritableDutyFields(row) {
   return Boolean(row.general || row.special || row.other || (row.additionalDutyCodes || []).length);
-}
-
-function getParentContextQueries(value) {
-  const digits = normalizeHtsDigits(value);
-  const lengths = [8, 6, 4].filter((length) => digits.length > length);
-  return [...new Set(lengths.map((length) => digits.slice(0, length)))];
-}
-
-function findBestParentContext(row, parentRows) {
-  const childDigits = normalizeHtsDigits(row.htsno);
-  return parentRows
-    .filter((candidate) => {
-      const parentDigits = normalizeHtsDigits(candidate.htsno);
-      return parentDigits && parentDigits.length < childDigits.length && childDigits.startsWith(parentDigits) && hasInheritableDutyFields(candidate);
-    })
-    .sort((a, b) => normalizeHtsDigits(b.htsno).length - normalizeHtsDigits(a.htsno).length)[0];
 }
 
 function mergeInheritedFields(row, parent) {
