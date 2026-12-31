@@ -97,6 +97,8 @@ export function verifySnapshot(m, read, now) {
     if (!Number.isFinite(Date.parse(item?.checkedAt)) || item.failedAt && !(Date.parse(item.failedAt) < Date.parse(item.checkedAt)))
       problems.push(id + " 官方核对记录异常");
   }
+  if (m.sources.find(s=>s.id==="chapter99")?.state?.detail?.fetchedAt !== read("chapter99").generatedAt)
+    problems.push("第 99 章文件与清单版本不一致");
   problems.push(...checkDeadlines(review,read("chapter99"),now).problems);
   for (const [id,name] of [["epaFlags","epa-flags"],["fdaFlags","fda-flags"]]) {
     const issue = flagReviewIssue(id,review.checks?.[id],read(name),now);
@@ -117,6 +119,8 @@ function transferIssue(review, manifest, now, audit=manifest.integrity?.section2
 export function checkDeadlines(review, chapter99, now) {
   const {issue,reminder,through} = reviewUstrPeriod(review,now);
   const problems = issue ? [issue] : [];
+  if (!chapter99?.generatedAt || review?.chapter99GeneratedAt !== chapter99.generatedAt)
+    problems.push("第 99 章与 301 核查记录版本不一致");
   const periods = ustrPeriods(chapter99?.value);
   for (const code of Object.keys(periods)) {
     if (!periodAgrees(periods,code))

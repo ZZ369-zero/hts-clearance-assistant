@@ -43,7 +43,7 @@ import {
   VEHICLE_REMEDY_CHOICE_GROUP
 } from "./vehicle-duty-choice-engine.js?v=20260801-vehicle-choice-1";
 import { getChapterTitle } from "./chapter-titles.js?v=20260729-bilingual-chapters";
-import { ustrHeadings, periodAgrees, reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading, conditionalExclusionFor } from "./ustr-301-exclusion-engine.js?v=20261231-batch18";
+import { ustrHeadings, periodAgrees, resolveUstrReview, reviewUstrPeriod, applyChapter99ExclusionRules, listedExclusionHeading, conditionalExclusionFor } from "./ustr-301-exclusion-engine.js?v=20270101-release18";
 import { rankHtsSearchCandidates } from "./search-ranking.js?v=20260729-relevance-ranking-1";
 import {
   describeSection232Condition,
@@ -687,6 +687,7 @@ function getUstrExclusionContext(row) {
     originCountry: state.policyRules?.defaultOriginCountry || fallbackPolicyRules.defaultOriginCountry,
     referenceDate: new Date(),
     periods: state.ustrPeriods,
+    periodIssue: state.ustrPeriodIssue,
     productConditions: row ? state.ustrProductConfirmations.get(rowKey(row)) || {} : {}
   };
 }
@@ -1086,16 +1087,34 @@ async function refreshRuleEvidence() {
   if (state.selected || state.visibleRows.length) await refreshSelectedEstimate("官方核对状态已变更");
 }
 
+async function resolvePageReview(data, record) {
+  if (!record || !data.staticMode) return resolveUstrReview(record);
+  const expectedAt = data.sources?.find(s=>s.id==="chapter99")?.state?.detail?.fetchedAt;
+  let chapter = await loadStaticData("chapter99.json").catch(()=>null);
+  if (expectedAt && chapter && chapter.generatedAt !== expectedAt) {
+    // A scheduled update can advance the manifest while the tab stays open.
+    // Refresh only the changed chapter, not the entire HTS catalogue.
+    chapter = await loadStaticData("chapter99.json",true).catch(()=>null);
+    if (chapter?.generatedAt === expectedAt) await loadUstrExclusionRows();
+  }
+  return resolveUstrReview(record,chapter,expectedAt);
+}
+
 async function loadSyncStatus(refresh = false) {
   try {
-    const [data, review] = await Promise.all([
+    const [data, record] = await Promise.all([
       api(refresh ? "/api/sync/status?refresh=1" : "/api/sync/status"),
       loadStaticData("source-review.json", refresh).catch(() => null),
       !refresh && !state.epaFlags && loadEpaFlags(),
       !refresh && !state.fdaFlags && loadFdaFlags()
     ]);
+    const review = await resolvePageReview(data,record);
     state.review = review;
-    if (review) state.ustrPeriods = review.chapter99Periods ?? null;
+    // An outage cannot erase a known conflict or grant a new exclusion.
+    if (review) {
+      state.ustrPeriods = review.chapter99Periods;
+      state.ustrPeriodIssue = review.sharedIssue;
+    }
     let fdaReview = null;
     for (const source of data.sources || []) {
       const check = review?.checks?.[source.id.startsWith("adcvd") ? "adcvd" : source.id === "chinaTariffs301" ? "ustr301" : source.id];
@@ -1249,7 +1268,7 @@ function renderOfficialReview(review) {
       ? record.from + " 至 " + record.through : "期限待核，暂停自动排除";
     return `<span><b>${code}</b> ${escapeHtml(dates)}</span>`;
   }).join("");
-  const deadline = [reminder, issue].filter(Boolean).join(" · ");
+  const deadline = [!review.sharedIssue && reminder, issue, review.legacy301 && !issue && "旧版记录，已对照第 99 章原文"].filter(Boolean).join(" · ");
   if (deadline) els.syncAutoStatus.textContent += " · 301 排除 " + deadline;
   if (review.checks.section122?.notices?.length) els.syncAutoStatus.textContent += " · 122 新公告待核";
   const changes = (review.changes || []).slice(0, 5).map(change =>
@@ -3296,7 +3315,8 @@ async function loadAdditionalDuties(row) {
       const heading = (excludedRules[0] || pendingProduct).exemptionCode;
       const {reminder,issue} = reviewUstrPeriod(state.review,Date.now(),heading);
       if (reminder) els.surchargeBreakdown.textContent += " · 301 排除" + reminder;
-      if (issue) els.surchargeBreakdown.textContent += " · " + issue + "，请核对最新公告";
+      if (issue) els.surchargeBreakdown.textContent += " · " + issue +
+        (!state.review ? "，按已读取的第 99 章原文估算，请复核最新公告" : "，请核对最新公告");
     }
     if (periodWarning) els.surchargeBreakdown.textContent += " · " + periodWarning.exemptionCode +
       " " + periodWarning.ustrReview + "保留基础加征项。";

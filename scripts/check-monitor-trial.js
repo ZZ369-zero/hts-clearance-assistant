@@ -18,6 +18,9 @@ const review = readFileSync(new URL("../.github/workflows/monitor-pages.yml",imp
 assert.deepEqual(schedule.match(/- cron: .*/g),['- cron: "17 0,12 * * *"']);
 assert.deepEqual(review.match(/- cron: .*/g),['- cron: "47 6 * * *"']);
 assert.match(review,/workflow_run:/);
+const gate = schedule.indexOf("run: npm run check:preflight");
+assert.ok(gate > schedule.indexOf("run: npm run check:ustr-exclusions") &&
+  gate < schedule.indexOf("name: Commit refreshed data") && gate < schedule.indexOf("name: Deploy to GitHub Pages"));
 assert.ok(Object.values(intervals).every(v=>v===720 || v===1440));
 assert.equal(intervals.section122,1440);
 assert.equal(intervals.cotton,1440);
@@ -117,6 +120,7 @@ for (const code of ["9903.88.69","9903.88.70"]) {
   assert.equal(result.problems.length,1);
   assert.ok(result.problems[0].includes(code));
 }
+assert.match(checkDeadlines({...record(start),chapter99GeneratedAt:at(3)},chapter,start).problems.join(),/版本不一致/);
 const reviewData = record(start);
 reviewData.checks.section232 = {...notices.checks.section232,checkedAt:at(0)};
 assert.match(schedule,/npm run monitor:cbp/);

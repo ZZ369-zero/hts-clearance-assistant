@@ -194,6 +194,33 @@ export function periodAgrees(periods, code) {
     period.from === ustrHeadings[code] && period.through === VALID_TO;
 }
 
+// Keep this adapter in the browser. New exports and the release checks must
+// always contain both headings. Never promote a partial new record to legacy.
+export function resolveUstrReview(review, chapter, expectedAt) {
+  if (review == null) return null;
+  const legacy = !Object.hasOwn(review, "chapter99Periods") &&
+    !Object.hasOwn(review, "chapter99GeneratedAt") && review.chapter99PeriodAgrees === true &&
+    review.chapter99From === VALID_FROM && review.chapter99Through === VALID_TO;
+  const versionIssue = chapter !== undefined && (!expectedAt || chapter?.generatedAt !== expectedAt ||
+    (!legacy && review.chapter99GeneratedAt !== expectedAt));
+  const raw = chapter === undefined ? null : ustrPeriods(chapter?.value);
+  const records = legacy ? raw : review.chapter99Periods;
+  // The legacy dates describe only .69. A negative aggregate flag is
+  // expected when just one heading is bad, so do not invalidate its sibling.
+  const summaryConflict = review.chapter99PeriodAgrees !== true &&
+    Object.keys(ustrHeadings).every(code=>periodAgrees(records,code));
+  const sharedIssue = review.verified301Through !== VALID_TO ? "301 公告核实期限不符或缺失" :
+    versionIssue ? "第 99 章版本不一致，请重新加载" :
+    summaryConflict ? "301 期限汇总与条款记录不一致" : "";
+  const periods = Object.fromEntries(Object.keys(ustrHeadings).map(code=>{
+    const summaryOk = code !== EXCLUSION_CODE ||
+      (review.chapter99From === VALID_FROM && review.chapter99Through === VALID_TO);
+    const valid = !sharedIssue && summaryOk && periodAgrees(records,code) && (!raw || periodAgrees(raw,code));
+    return [code, valid ? records[code] : null];
+  }));
+  return {...review, chapter99Periods:periods, sharedIssue, legacy301:legacy && Boolean(raw)};
+}
+
 // These are review priorities, not additional expiry dates or new legal rules.
 function deadlineStage(days) {
   if (!Number.isFinite(days)) return ["unknown", ""];
@@ -220,11 +247,11 @@ export function reviewUstrPeriod(review, now = Date.now(), heading = null) {
   const codes = Object.hasOwn(ustrHeadings, heading) ? [heading] : Object.keys(ustrHeadings);
   const conflicts = codes.filter(code => !periodAgrees(review?.chapter99Periods, code));
   const issue = !review ? "301 官方核对记录暂不可用" :
-    conflicts.length ? conflicts.join("、") + " 第 99 章期限不符或缺失" :
+    review.sharedIssue || (conflicts.length ? conflicts.join("、") + " 第 99 章期限不符或缺失" :
     !agrees || !Number.isFinite(days) ? "第 99 章与核实期限不符或日期缺失" :
     check?.failedAt || !Number.isFinite(age) || age < -60000 || age >= 14*3600000 ||
     !Array.isArray(check.notices) || !(check.count > 0) ? "USTR 公告核查失败或已超时" :
-    check.notices.length ? "USTR 有新排除候选公告待核" : "";
+    check.notices.length ? "USTR 有新排除候选公告待核" : "");
   const [stage, reminder] = deadlineStage(days);
   return {day, days, through:VALID_TO, issue, reminder, stage};
 }
@@ -274,7 +301,7 @@ export function applyChapter99ExclusionRules(rules, rowsByCode, subjectRow = nul
     if (expired || disputedPeriod) {
       const status = disputedPeriod ? "期限待核" : "排除已截止";
       const message = disputedPeriod
-        ? "第 99 章期限与已核实公告不一致或不完整，暂停自动排除。"
+        ? (context.periodIssue || "第 99 章期限与已核实公告不一致或不完整") + "，暂停自动排除。"
         : "已过 " + VALID_TO + "（美东）的核实期限，未自动续期。";
       nextRules.push({
         ...rule, exclusionApplies:false, exemptionStatus:status, exemptionCode:excludedBy,

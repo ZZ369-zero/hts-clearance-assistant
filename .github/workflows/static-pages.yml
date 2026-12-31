@@ -316,6 +316,9 @@ jobs:
       - name: Check USTR exclusion calculations
         run: npm run check:ustr-exclusions
 
+      - name: Verify the exact snapshot before committing and publishing
+        run: npm run check:preflight
+
       - name: Commit refreshed data
         shell: bash
         run: |

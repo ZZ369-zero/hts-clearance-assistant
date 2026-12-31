@@ -260,7 +260,9 @@ export async function updateReview(selected, before = {}, useExisting = false, h
   }
   review.changes = review.changes.slice(0, 20);
   review.verified301Through = VALID_TO;
-  review.chapter99Periods = ustrPeriods((await read("chapter99")).value);
+  const chapter = await read("chapter99");
+  review.chapter99GeneratedAt = chapter.generatedAt;
+  review.chapter99Periods = ustrPeriods(chapter.value);
   // Preserve the legacy fields for readers which only monitor 9903.88.69.
   const period = review.chapter99Periods["9903.88.69"];
   review.chapter99Through = period?.through || null;

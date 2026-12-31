@@ -701,13 +701,55 @@ assert.match(override.page.els.calcMessage.textContent,/手动附加税率/);
 assert.equal(override.page.els.surchargeRate.textContent,"37.5%");
 
 // Use a day inside the verified window even when a later snapshot is replayed.
+const historical = await openPage({date:"2027-01-02T05:00:00Z"});
+const legacyRecord = r=>{
+  delete r.chapter99Periods;
+  delete r.chapter99GeneratedAt;
+  r.checks.ustr301.checkedAt="2027-01-02T04:55:00Z";
+  r.checks.ustr301.notices=[];
+};
+historical.fixture.editReview=legacyRecord;
+await historical.page.loadSyncStatus();
+assert.match(historical.page.els.reviewStatus.innerHTML,/旧版记录，已对照/);
+assertExcluded(historical.page,await selectHts(historical.page,"3923210095"));
+assertSprayerExcluded(historical.page,await selectHts(historical.page,"8424909080"));
+const hEls=historical.page.els;
+for (const change of [
+  r=>{legacyRecord(r); r.chapter99From="2024-06-14";},
+  r=>{delete r.chapter99Periods;},
+  r=>{r.chapter99Periods=null;},
+  r=>{delete r.chapter99Periods["9903.88.69"];},
+  r=>{r.chapter99GeneratedAt="other";},
+  r=>{delete r.chapter99GeneratedAt;},
+  r=>{r.chapter99Through="2027-01-12";},
+  r=>{r.chapter99PeriodAgrees=false;},
+  r=>{r.verified301Through="2026-12-01";},
+  r=>{r.verified301Through="2027-01-20";},
+  r=>{delete r.verified301Through;}
+]) {
+  historical.fixture.editReview=change;
+  await historical.page.loadSyncStatus(true);
+  assert.equal(hEls.surchargeRate.textContent,"50%");
+  assert.equal(hEls.additionalRate.value,"50");
+  assert.match(hEls.reviewStatus.innerHTML,/9903\.88\.69<\/b> 期限待核/);
+  assert.match(hEls.surchargeBreakdown.textContent,/保留基础加征项/);
+  assert.doesNotMatch(hEls.surchargeBreakdown.textContent,/已由 9903\.88\.69 排除/);
+  delete historical.fixture.editReview;
+  await historical.page.loadSyncStatus(true);
+  assert.equal(hEls.surchargeRate.textContent,"25%");
+}
+historical.fixture.unavailable=["source-review.json"];
+await historical.page.loadSyncStatus(true);
+assert.equal(hEls.surchargeRate.textContent,"25%");
+assert.match(hEls.surchargeBreakdown.textContent,/核对记录暂不可用.*第 99 章原文/);
+console.log("301 legacy, missing evidence, conflicting bulletin, version and recovery checks passed.");
 const live = await openPage({date:"2027-01-02T05:00:00Z"});
 await live.page.loadSyncStatus();
 const currentProduct = await selectHts(live.page,"3923210095");
 assertExcluded(live.page,currentProduct);
 const liveEls = live.page.els;
 assert.match(liveEls.reviewStatus.innerHTML,/9903\.88\.69.*2024-06-15.*9903\.88\.70.*2024-01-01/);
-live.fixture.editReview=r=>{ delete r.chapter99Periods["9903.88.70"]; };
+live.fixture.editReview=r=>{ delete r.chapter99Periods["9903.88.70"]; r.chapter99PeriodAgrees=false; };
 await live.page.loadSyncStatus(true);
 assertExcluded(live.page,currentProduct);
 assert.match(liveEls.reviewStatus.innerHTML,/9903\.88\.70<\/b> 期限待核/);
